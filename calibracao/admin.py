@@ -135,6 +135,26 @@ class EtiquetaCalibracaoQRChoiceField(forms.ModelChoiceField):
 
 
 class CalibracaoAdminForm(ThreeDecimalAdminForm):
+    metodo_selecionado = forms.ModelChoiceField(
+        queryset=Documento.objects.none(),
+        required=False,
+        label="Método controlado",
+        help_text=(
+            "Selecione o método vigente. A calibração gravará um snapshot do código, "
+            "título e revisão para preservar o histórico do certificado."
+        ),
+    )
+    padroes_selecionados = forms.ModelMultipleChoiceField(
+        queryset=Padrao.objects.none(),
+        required=False,
+        label="Padrões utilizados",
+        help_text=(
+            "Selecione um ou mais padrões. A validade será conferida na data da calibração "
+            "e os códigos serão gravados no histórico."
+        ),
+        widget=forms.SelectMultiple(attrs={"size": 6}),
+    )
+
     modo_etiqueta_qr = forms.ChoiceField(
         choices=(
             (
@@ -174,6 +194,32 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["metodo_selecionado"].queryset = Documento.objects.filter(
+            tipo="metodo", status="vigente"
+        ).order_by("codigo", "titulo", "revisao")
+        self.fields["padroes_selecionados"].queryset = Padrao.objects.all().order_by(
+            "codigo", "descricao"
+        )
+        if self.instance and self.instance.pk:
+            metodo_atual = (self.instance.metodo or "").strip()
+            if metodo_atual:
+                metodo = self.fields["metodo_selecionado"].queryset.filter(
+                    models.Q(codigo__icontains=metodo_atual)
+                    | models.Q(titulo__icontains=metodo_atual)
+                ).first()
+                if metodo:
+                    self.initial["metodo_selecionado"] = metodo.pk
+            codigos = {
+                codigo.strip().upper()
+                for codigo in (self.instance.padroes or "").split(",")
+                if codigo.strip()
+            }
+            if codigos:
+                self.initial["padroes_selecionados"] = list(
+                    self.fields["padroes_selecionados"].queryset.filter(
+                        codigo__in=codigos
+                    ).values_list("pk", flat=True)
+                )
         from django.contrib.contenttypes.models import ContentType
         from certificados.models import EtiquetaCalibracaoQR
 
@@ -216,6 +262,24 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        metodo = cleaned_data.get("metodo_selecionado")
+        padroes = list(cleaned_data.get("padroes_selecionados") or [])
+        data_calibracao = cleaned_data.get("data_calibracao") or getattr(
+            self.instance, "data_calibracao", None
+        )
+        for padrao in padroes:
+            if padrao.status == "suspenso":
+                self.add_error(
+                    "padroes_selecionados",
+                    f"O padrão {padrao.codigo} está suspenso e não pode ser utilizado.",
+                )
+            elif data_calibracao and padrao.vencimento and padrao.vencimento < data_calibracao:
+                self.add_error(
+                    "padroes_selecionados",
+                    f"O padrão {padrao.codigo} estava vencido em {data_calibracao:%d/%m/%Y}.",
+                )
+        if metodo and metodo.status != "vigente":
+            self.add_error("metodo_selecionado", "Selecione um método vigente.")
         modo = cleaned_data.get("modo_etiqueta_qr") or "automatico"
         etiqueta = cleaned_data.get("etiqueta_qr_selecionada")
         if modo == "manual" and not etiqueta and not (
@@ -248,6 +312,23 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
 
         self.instance._etiqueta_qr_selecionada_id = etiqueta.pk if etiqueta else None
         return cleaned_data
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        metodo = self.cleaned_data.get("metodo_selecionado")
+        padroes = list(self.cleaned_data.get("padroes_selecionados") or [])
+        if metodo:
+            codigo = (metodo.codigo or "").strip()
+            identificacao = " - ".join(
+                parte for parte in (codigo, metodo.titulo, metodo.revisao) if parte
+            )
+            instance.metodo = identificacao
+        if padroes:
+            instance.padroes = ", ".join(padrao.codigo for padrao in padroes)
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
 
     class Media:
         js = ("js/admin_calibracao_etiqueta_qr.js",)
