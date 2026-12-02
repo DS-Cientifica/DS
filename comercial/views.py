@@ -321,11 +321,27 @@ def pdf_proposta(request, pk):
     )
 
 
+def _contexto_proposta_para_pdf(contexto):
+    """Remove o histórico interno do arquivo PDF/ impressão final.
+
+    O histórico continua disponível na prévia HTML para auditoria interna, mas
+    não deve ser enviado ao cliente como parte da proposta comercial.
+    """
+    contexto = dict(contexto)
+    contexto["historico_itens"] = []
+    contexto["secao_historico_numero"] = None
+    if contexto.get("secao_despesas_numero") == 6:
+        for chave in ("secao_despesas_numero", "secao_observacoes_numero", "secao_imagens_numero", "secao_tecnica_numero"):
+            if contexto.get(chave):
+                contexto[chave] -= 1
+    return contexto
+
+
 @login_required
 def download_pdf_proposta(request, pk):
     proposta = get_object_or_404(_queryset_proposta_pdf(), pk=pk)
     contexto = _contexto_proposta_pdf(request, proposta)
-    buffer = gerar_pdf_proposta(proposta, EMPRESA_PROPOSTA, contexto)
+    buffer = gerar_pdf_proposta(proposta, EMPRESA_PROPOSTA, _contexto_proposta_para_pdf(contexto))
     return FileResponse(
         buffer,
         as_attachment=True,
@@ -349,7 +365,7 @@ def enviar_proposta_email(request, pk):
         return HttpResponseRedirect(reverse("pdf_proposta", args=[proposta.pk]))
 
     contexto = _contexto_proposta_pdf(request, proposta)
-    buffer = gerar_pdf_proposta(proposta, EMPRESA_PROPOSTA, contexto)
+    buffer = gerar_pdf_proposta(proposta, EMPRESA_PROPOSTA, _contexto_proposta_para_pdf(contexto))
     pdf_bytes = buffer.getvalue()
 
     # Se a proposta já entrou no fluxo de assinatura digital, nunca envie uma
