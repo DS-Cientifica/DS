@@ -1,0 +1,9 @@
+{% extends "admin/change_form.html" %}
+{% block object-tools-items %}
+  {{ block.super }}
+  {% if change and original %}<li><a href="{% url 'admin:calibracao_calibracaotrena_previa' original.pk %}" target="_blank">Visualizar rascunho</a></li>{% endif %}
+  {% if change and original and original.status == 'em_revisao' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_rejeitar' original.pk %}">Rejeitar com justificativa</a></li>{% endif %}
+  {% if change and original and original.certificado_pdf %}<li><a href="{% url 'admin:calibracao_calibracaotrena_pdf' original.pk %}">Baixar PDF interno</a></li>{% endif %}
+  {% if change and original and original.status == 'aprovada' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_assinar' original.pk %}">Assinar com A1</a></li>{% endif %}
+  {% if change and original and original.status == 'aprovada' %}<li><form method="post" action="{% url 'admin:calibracao_calibracaotrena_publicar' original.pk %}" style="display:inline">{% csrf_token %}<button type="submit" class="button">Publicar certificado</button></form></li>{% endif %}
+{% endblock %}

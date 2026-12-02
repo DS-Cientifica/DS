@@ -3476,3 +3476,5 @@ from . import balance_models
 from . import safety_models
 from . import sphyg_models
 from . import dilution_models
+
+from .trena_models import CalibracaoTrena, TrenaPadrao, TrenaPonto, TrenaLeitura, TrenaIncertezaFonte, TrenaCorrelacao

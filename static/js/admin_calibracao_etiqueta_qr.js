@@ -11,11 +11,13 @@
 
     $(function () {
         const $campo = $("#id_etiqueta_qr_selecionada");
-        if (!$campo.length) {
+        const $padroes = $("#id_padroes_selecionados");
+
+        if (!$.fn.select2) {
             return;
         }
 
-        if ($.fn.select2 && !$campo.hasClass("select2-hidden-accessible")) {
+        if ($campo.length && !$campo.hasClass("select2-hidden-accessible")) {
             $campo.select2({
                 width: "100%",
                 allowClear: true,
@@ -24,7 +26,18 @@
             });
         }
 
-        $("input[name='modo_etiqueta_qr']").on("change", atualizarModoEtiqueta);
-        atualizarModoEtiqueta();
+        if ($padroes.length && !$padroes.hasClass("select2-hidden-accessible")) {
+            $padroes.select2({
+                width: "100%",
+                placeholder: $padroes.data("placeholder"),
+                language: "pt-BR",
+                closeOnSelect: false,
+            });
+        }
+
+        if ($campo.length) {
+            $("input[name='modo_etiqueta_qr']").on("change", atualizarModoEtiqueta);
+            atualizarModoEtiqueta();
+        }
     });
 })(django.jQuery);

@@ -1,0 +1,7 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h1>Assinar certificado de trena</h1>
+<p><strong>{{ original.instrumento }}</strong> — {{ original.certificado_numero }}</p>
+<p>A senha e o conteúdo do A1 são usados somente em memória e não são gravados pelo AXION.</p>
+<form method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.as_p }}<div class="submit-row"><input type="submit" value="Assinar e verificar" class="default"><a href="{% url 'admin:calibracao_calibracaotrena_change' original.pk %}" class="button cancel-link">Cancelar</a></div></form>
+{% endblock %}

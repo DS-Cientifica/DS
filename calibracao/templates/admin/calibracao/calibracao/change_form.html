@@ -1,4 +1,5 @@
 {% extends "admin/change_form.html" %}
+{% load static %}
 
 {% block object-tools-items %}
   {{ block.super }}
@@ -23,4 +24,27 @@
       {% endif %}
     {% endif %}
   {% endif %}
+{% endblock %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    .padroes-dropdown { position: relative; width: min(100%, 590px); }
+    .padroes-dropdown__button { width: 100%; min-height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; color: var(--body-fg, #333); background: var(--body-bg, #fff); border: 1px solid var(--border-color, #ccc); border-radius: 5px; text-align: left; cursor: pointer; font: inherit; }
+    .padroes-dropdown__button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .padroes-dropdown__arrow { width: 8px; height: 8px; flex: 0 0 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-2px); }
+    .padroes-dropdown__panel { position: absolute; z-index: 1000; top: calc(100% + 4px); left: 0; width: 100%; padding: 8px; background: var(--body-bg, #fff); border: 1px solid var(--border-color, #ccc); border-radius: 5px; box-shadow: 0 4px 12px rgba(0,0,0,.16); }
+    .padroes-dropdown__panel[hidden] { display: none; }
+    .padroes-dropdown__search { box-sizing: border-box; width: 100%; margin: 0 0 6px; padding: 8px; }
+    .padroes-dropdown__options { max-height: 240px; overflow-y: auto; }
+    .padroes-dropdown__option { display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px; cursor: pointer; }
+    .padroes-dropdown__option[hidden] { display: none; }
+    .padroes-dropdown__option input { margin-top: 3px; }
+    .padroes-dropdown__native { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; border: 0 !important; }
+  </style>
+{% endblock %}
+
+{% block admin_change_form_document_ready %}
+  {{ block.super }}
+  <script src="{% static 'js/admin_calibracao_padroes_dropdown.js' %}"></script>
 {% endblock %}

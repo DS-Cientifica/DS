@@ -58,6 +58,11 @@ from . import safety_admin
 from . import sphyg_admin
 from . import dilution_admin
 
+# A tela integra a área oficial de calibrações. A emissão pública permanece
+# protegida pelo fluxo de revisão, assinatura e publicação dos certificados.
+from .trena_admin import registrar_admin_experimental
+registrar_admin_experimental()
+
 
 def _decimal_places_for_form(field):
     decimal_places = getattr(field, "decimal_places", None)
@@ -152,7 +157,7 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
             "Selecione um ou mais padrões. A validade será conferida na data da calibração "
             "e os códigos serão gravados no histórico."
         ),
-        widget=forms.SelectMultiple(attrs={"size": 6}),
+        widget=forms.SelectMultiple(attrs={"class": "js-padroes-select", "data-placeholder": "Pesquisar padr\u00f5es"}),
     )
 
     modo_etiqueta_qr = forms.ChoiceField(
@@ -331,7 +336,13 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
         return instance
 
     class Media:
-        js = ("js/admin_calibracao_etiqueta_qr.js",)
+        css = {"all": ("admin/css/vendor/select2/select2.min.css",)}
+        js = (
+            "admin/js/vendor/jquery/jquery.min.js",
+            "admin/js/vendor/select2/select2.full.min.js",
+            "admin/js/jquery.init.js",
+            "js/admin_calibracao_etiqueta_qr.js",
+        )
 
 
 class AssinaturaCertificadoA1Form(forms.Form):
@@ -2456,8 +2467,8 @@ class CalibracaoAdmin(OrdemServicoAutomaticaAdminMixin, admin.ModelAdmin):
 
         ("Metodologia", {
             "fields": (
-                "metodo",
-                "padroes",
+                "metodo_selecionado",
+                "padroes_selecionados",
                 "ver_metodo",
                 "ver_certificados_padroes",
             )

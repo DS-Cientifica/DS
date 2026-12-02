@@ -1,0 +1,7 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h1>Rejeitar calibração de trena</h1>
+<p><strong>{{ original.instrumento }}</strong> — {{ original.data_calibracao|date:"d/m/Y" }}</p>
+<p>Informe uma justificativa objetiva. O evento ficará registrado com o usuário e a data.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<div class="submit-row"><input type="submit" value="Registrar rejeição" class="default"><a href="{% url 'admin:calibracao_calibracaotrena_change' original.pk %}" class="button cancel-link">Cancelar</a></div></form>
+{% endblock %}

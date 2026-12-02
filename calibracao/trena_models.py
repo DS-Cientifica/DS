@@ -1,0 +1,242 @@
+from decimal import Decimal
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import F, Q
+
+
+class CalibracaoTrena(models.Model):
+    ORIGENS_CERTIFICADO = (("emitido_ds", "Emitido pela DS Científica"), ("terceiro", "Emitido por terceiro"))
+    class Status(models.TextChoices):
+        RASCUNHO = "rascunho", "Rascunho"
+        EM_REVISAO = "em_revisao", "Em revisão"
+        APROVADA = "aprovada", "Aprovada (teste)"
+        REJEITADA = "rejeitada", "Rejeitada"
+    TIPOS = (("fita_analogica", "Fita analógica"), ("fita_digital", "Fita digital"), ("laser", "Medidor a laser"), ("outro", "Outro"))
+    UNIDADES = (("mm", "mm"), ("cm", "cm"), ("m", "m"), ("in", "pol"))
+    instrumento = models.ForeignKey("calibracao.Instrumento", on_delete=models.PROTECT, related_name="calibracoes_trena")
+    data_calibracao = models.DateField()
+    tipo = models.CharField(max_length=20, choices=TIPOS)
+    unidade = models.CharField(max_length=2, choices=UNIDADES, default="m")
+    capacidade = models.DecimalField(max_digits=20, decimal_places=6)
+    faixa_inicial = models.DecimalField(max_digits=20, decimal_places=6, default=0)
+    faixa_final = models.DecimalField(max_digits=20, decimal_places=6)
+    resolucao = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    procedimento = models.ForeignKey("qualidade.Documento", on_delete=models.PROTECT, null=True, blank=True)
+    metodo_descricao = models.TextField(blank=True)
+    modelo_calculo = models.CharField(
+        max_length=32, blank=True,
+        choices=(
+            ("indicacao_referencia", "Indicação média menos referência"),
+            ("fita_analogica_v1", "Trena analógica — fita materializada"),
+            ("fita_digital_v1", "Trena digital — fita e indicação"),
+            ("laser_v1", "Medidor de distância a laser"),
+        ),
+        help_text="Selecione somente quando compatível com o procedimento. Em branco não calcula erro.",
+    )
+    modelo_calculo_versao = models.CharField(max_length=20, default="1.1", editable=False)
+    modelo_calculo_snapshot = models.JSONField(default=dict, blank=True, editable=False)
+    REGRA_DECISAO = (
+        ("sem_avaliacao", "Sem avaliação de conformidade"),
+        ("erro", "Aceitação pelo erro"),
+        ("intervalo", "Aceitação considerando a incerteza"),
+        ("banda", "Banda de guarda"),
+    )
+    regra_decisao = models.CharField(max_length=20, choices=REGRA_DECISAO, default="sem_avaliacao")
+    limite_inferior = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    limite_superior = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    banda_guarda = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    regra_decisao_aprovada = models.BooleanField(default=False)
+    criterio_origem = models.CharField(max_length=255, blank=True)
+    criterio_revisao = models.CharField(max_length=80, blank=True)
+    criterio_aceite_cliente = models.BooleanField(default=False)
+    condicoes_ambientais = models.JSONField(default=dict, blank=True)
+    inspecao = models.JSONField(default=dict, blank=True)
+    observacoes = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.RASCUNHO, db_index=True)
+    revisor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_revisadas")
+    revisado_em = models.DateTimeField(null=True, blank=True)
+    aprovado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_aprovadas")
+    aprovado_em = models.DateTimeField(null=True, blank=True)
+    motivo_rejeicao = models.TextField(blank=True)
+    certificado_numero = models.CharField(max_length=100, blank=True, editable=False)
+    certificado_pdf = models.FileField(upload_to="calibracoes/trenas/", null=True, blank=True, editable=False)
+    origem_certificado = models.CharField(max_length=20, choices=ORIGENS_CERTIFICADO, default="emitido_ds")
+    etiqueta_qr = models.ForeignKey("certificados.EtiquetaCalibracaoQR", on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_reservadas")
+    validacao_metrologica_aprovada = models.BooleanField(default=False, help_text="Somente responsável técnico após validação formal do método, orçamento e regra de decisão.")
+    criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_criadas")
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Calibração de trena"
+        verbose_name_plural = "Calibrações de trenas"
+        constraints = [models.CheckConstraint(condition=Q(capacidade__gt=0), name="trena_capacidade_positiva"), models.CheckConstraint(condition=Q(faixa_inicial__gte=0, faixa_final__gte=F("faixa_inicial"), faixa_final__lte=F("capacidade")), name="trena_faixa_valida")]
+
+    def clean(self):
+        super().clean()
+        erros = {}
+        if self.resolucao is not None and self.resolucao <= 0:
+            erros["resolucao"] = "A resolução deve ser positiva."
+        if self.limite_inferior is not None and self.limite_superior is not None and self.limite_inferior > self.limite_superior:
+            erros["limite_superior"] = "O limite superior não pode ser menor que o limite inferior."
+        if self.banda_guarda is not None and self.banda_guarda < 0:
+            erros["banda_guarda"] = "A banda de guarda não pode ser negativa."
+        if self.regra_decisao == "banda" and self.banda_guarda is None:
+            erros["banda_guarda"] = "Informe a banda de guarda para esta regra."
+        if self.regra_decisao != "sem_avaliacao" and (self.limite_inferior is None or self.limite_superior is None):
+            erros["limite_inferior"] = "Informe os dois limites da regra de decisão."
+        if self.regra_decisao_aprovada and not self.criterio_origem.strip():
+            erros["criterio_origem"] = "Informe a origem documentada do critério antes de aprová-lo."
+        if self.pk:
+            anterior = type(self).objects.filter(pk=self.pk).values(
+                "unidade", "instrumento_id", "data_calibracao", "tipo", "modelo_calculo"
+            ).first()
+            if anterior:
+                possui_pontos = self.pontos.exists()
+                possui_padroes = self.padroes_utilizados.exists()
+                if possui_pontos and self.unidade != anterior["unidade"]:
+                    erros["unidade"] = "Não altere a unidade após registrar pontos; crie um novo rascunho."
+                if (possui_pontos or possui_padroes) and self.instrumento_id != anterior["instrumento_id"]:
+                    erros["instrumento"] = "Não altere o instrumento depois de registrar pontos ou padrões."
+                if possui_pontos and self.tipo != anterior["tipo"]:
+                    erros["tipo"] = "Não altere o tipo depois de registrar pontos; crie um novo rascunho."
+                if possui_pontos and self.modelo_calculo != anterior["modelo_calculo"]:
+                    erros["modelo_calculo"] = "Não altere o modelo após registrar pontos; crie um novo rascunho."
+                if possui_padroes and self.data_calibracao != anterior["data_calibracao"]:
+                    erros["data_calibracao"] = "Não altere a data depois de registrar padrões; crie um novo rascunho."
+                if self.faixa_inicial is not None and self.faixa_final is not None:
+                    if self.pontos.filter(Q(nominal__lt=self.faixa_inicial) | Q(nominal__gt=self.faixa_final)).exists():
+                        erros["faixa_final"] = "A faixa proposta exclui pontos já registrados."
+        if erros:
+            raise ValidationError(erros)
+
+    def __str__(self):
+        return f"{self.instrumento} — {self.data_calibracao} ({self.get_status_display()})"
+
+
+class TrenaEvento(models.Model):
+    calibracao = models.ForeignKey(CalibracaoTrena, on_delete=models.CASCADE, related_name="eventos")
+    acao = models.CharField(max_length=40)
+    de_status = models.CharField(max_length=20, blank=True)
+    para_status = models.CharField(max_length=20, blank=True)
+    justificativa = models.TextField(blank=True)
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("criado_em", "pk")
+        verbose_name = "Evento do fluxo de trena"
+        verbose_name_plural = "Eventos do fluxo de trenas"
+
+
+class TrenaPadrao(models.Model):
+    calibracao = models.ForeignKey(CalibracaoTrena, on_delete=models.CASCADE, related_name="padroes_utilizados")
+    padrao = models.ForeignKey("calibracao.Padrao", on_delete=models.PROTECT)
+    funcao = models.CharField(max_length=120)
+    identificacao_historica = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        verbose_name = "Padrão utilizado na trena"
+        constraints = [models.UniqueConstraint(fields=("calibracao", "padrao", "funcao"), name="trena_padrao_funcao_unica")]
+
+    def clean(self):
+        super().clean()
+        if self.padrao_id and self.calibracao_id:
+            self.padrao.validar_utilizacao_em(self.calibracao.data_calibracao)
+
+
+class TrenaPonto(models.Model):
+    calibracao = models.ForeignKey(CalibracaoTrena, on_delete=models.CASCADE, related_name="pontos")
+    ordem = models.PositiveIntegerField()
+    nominal = models.DecimalField(max_digits=20, decimal_places=6)
+    referencia = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    fator_abrangencia = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    graus_liberdade_efetivos = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True, editable=False)
+    media_indicacao = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True, editable=False)
+    erro_indicacao = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True, editable=False)
+    correcao = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True, editable=False)
+    desvio_padrao = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True, editable=False)
+    incerteza_combinada = models.DecimalField(max_digits=20, decimal_places=12, null=True, blank=True, editable=False)
+    incerteza_expandida = models.DecimalField(max_digits=20, decimal_places=12, null=True, blank=True, editable=False)
+    resultado_conformidade = models.CharField(max_length=20, blank=True, editable=False)
+    observacoes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ("ordem", "pk")
+        verbose_name = "Ponto de calibração de trena"
+        constraints = [models.UniqueConstraint(fields=("calibracao", "ordem"), name="trena_ponto_ordem_unica")]
+
+    def clean(self):
+        super().clean()
+        erros = {}
+        if self.calibracao_id and self.nominal is not None and not (self.calibracao.faixa_inicial <= self.nominal <= self.calibracao.faixa_final):
+            erros["nominal"] = "Ponto fora da faixa calibrada."
+        if self.fator_abrangencia is not None and self.fator_abrangencia <= 0:
+            erros["fator_abrangencia"] = "O fator deve ser positivo."
+        if self.pk:
+            anterior = type(self).objects.filter(pk=self.pk).values("calibracao_id", "nominal", "referencia").first()
+            if anterior and (self.leituras.exists() or self.fontes_incerteza.exists()):
+                if self.calibracao_id != anterior["calibracao_id"]:
+                    erros["calibracao"] = "Não transfira um ponto que possui leituras ou fontes de incerteza."
+                if self.nominal != anterior["nominal"]:
+                    erros["nominal"] = "Não altere o ponto nominal após registrar leituras ou fontes de incerteza."
+                if anterior["referencia"] is not None and self.referencia != anterior["referencia"]:
+                    erros["referencia"] = "A referência já registrada não pode ser substituída após incluir leituras ou fontes."
+        if erros:
+            raise ValidationError(erros)
+
+
+class TrenaLeitura(models.Model):
+    ponto = models.ForeignKey(TrenaPonto, on_delete=models.CASCADE, related_name="leituras")
+    ordem = models.PositiveIntegerField()
+    valor = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+
+    class Meta:
+        ordering = ("ordem", "pk")
+        verbose_name = "Leitura de trena"
+        constraints = [models.UniqueConstraint(fields=("ponto", "ordem"), name="trena_leitura_ordem_unica")]
+
+
+class TrenaIncertezaFonte(models.Model):
+    TIPOS = (("A", "Tipo A"), ("B", "Tipo B"))
+    DISTRIBUICOES = (("normal", "Normal"), ("retangular", "Retangular"), ("triangular", "Triangular"), ("outra", "Outra informada"))
+    ponto = models.ForeignKey(TrenaPonto, on_delete=models.CASCADE, related_name="fontes_incerteza")
+    fonte = models.CharField(max_length=150)
+    tipo = models.CharField(max_length=1, choices=TIPOS)
+    unidade_entrada = models.CharField(max_length=40)
+    distribuicao = models.CharField(max_length=20, choices=DISTRIBUICOES)
+    valor_entrada = models.DecimalField(max_digits=24, decimal_places=12)
+    divisor = models.DecimalField(max_digits=24, decimal_places=12)
+    sensibilidade = models.DecimalField(max_digits=24, decimal_places=12)
+    graus_liberdade = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True, help_text="Em branco quando considerado infinito; justificar no orçamento.")
+    justificativa = models.TextField()
+    fonte_documental = models.CharField(max_length=255, blank=True)
+    aplicabilidade = models.CharField(max_length=255, blank=True)
+    status_validacao = models.CharField(max_length=30, default="pendente", choices=(("pendente", "Pendente"), ("validada", "Validada"), ("rejeitada", "Rejeitada")))
+
+    class Meta:
+        verbose_name = "Fonte de incerteza de trena"
+        constraints = [models.CheckConstraint(condition=Q(divisor__gt=0), name="trena_incerteza_divisor_positivo"), models.CheckConstraint(condition=Q(valor_entrada__gte=0), name="trena_incerteza_valor_nao_negativo"), models.CheckConstraint(condition=Q(graus_liberdade__isnull=True) | Q(graus_liberdade__gt=0), name="trena_incerteza_gl_positivo")]
+
+    @property
+    def contribuicao(self):
+        return self.valor_entrada / self.divisor * self.sensibilidade
+
+
+class TrenaCorrelacao(models.Model):
+    ponto = models.ForeignKey(TrenaPonto, on_delete=models.CASCADE, related_name="correlacoes")
+    fonte_a = models.ForeignKey(TrenaIncertezaFonte, on_delete=models.CASCADE, related_name="correlacoes_a")
+    fonte_b = models.ForeignKey(TrenaIncertezaFonte, on_delete=models.CASCADE, related_name="correlacoes_b")
+    coeficiente = models.DecimalField(max_digits=13, decimal_places=12)
+    justificativa = models.TextField()
+
+    class Meta:
+        verbose_name = "Correlação entre fontes de trena"
+        constraints = [models.CheckConstraint(condition=Q(coeficiente__gte=-1, coeficiente__lte=1), name="trena_correlacao_limites"), models.CheckConstraint(condition=Q(fonte_a__lt=F("fonte_b")), name="trena_correlacao_ordem"), models.UniqueConstraint(fields=("ponto", "fonte_a", "fonte_b"), name="trena_correlacao_unica")]
+
+    def clean(self):
+        super().clean()
+        if self.ponto_id and self.fonte_a_id and self.fonte_b_id:
+            if self.fonte_a.ponto_id != self.ponto_id or self.fonte_b.ponto_id != self.ponto_id:
+                raise ValidationError("As fontes devem pertencer ao mesmo ponto.")
