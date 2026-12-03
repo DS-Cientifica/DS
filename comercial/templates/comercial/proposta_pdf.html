@@ -712,32 +712,6 @@
                 </table>
             </section>
 
-            {% if historico_itens %}
-                <section class="proposal-section no-print proposal-history">
-                    <h2 class="section-title">{{ secao_historico_numero }}. Hist&oacute;rico dos itens da proposta</h2>
-                    <table class="info-table">
-                        <thead>
-                            <tr>
-                                <th>Data</th>
-                                <th>Revis&atilde;o</th>
-                                <th>Usu&aacute;rio</th>
-                                <th>Movimenta&ccedil;&atilde;o</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for movimento in historico_itens %}
-                                <tr>
-                                    <td>{{ movimento.data|date:"d/m/Y H:i" }}</td>
-                                    <td>{{ movimento.revisao|default:"00" }}</td>
-                                    <td>{% if movimento.usuario %}{{ movimento.usuario.get_full_name|default:movimento.usuario.username }}{% else %}-{% endif %}</td>
-                                    <td>{{ movimento.descricao }}</td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </section>
-            {% endif %}
-
             <section class="proposal-section">
                 <h2 class="section-title">{{ secao_despesas_numero }}. Despesas e totais</h2>
                 <div class="totals-layout">

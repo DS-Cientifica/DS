@@ -244,11 +244,7 @@ def _contexto_proposta_pdf(request, proposta):
         ).select_related("usuario").order_by("data")
     )
 
-    secao_historico_numero = None
     secao_despesas_numero = 5
-    if historico_itens:
-        secao_historico_numero = 5
-        secao_despesas_numero = 6
 
     secao_observacoes_numero = secao_despesas_numero + 1
     proxima_secao = secao_observacoes_numero + 1
@@ -286,7 +282,6 @@ def _contexto_proposta_pdf(request, proposta):
         "endereco_cliente": _endereco_cliente(proposta.cliente),
         "itens": itens,
         "historico_itens": historico_itens,
-        "secao_historico_numero": secao_historico_numero,
         "secao_despesas_numero": secao_despesas_numero,
         "secao_observacoes_numero": secao_observacoes_numero,
         "subtotal": _formatar_moeda(resumo["subtotal"]),

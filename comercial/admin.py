@@ -336,6 +336,8 @@ class PropostaAdmin(admin.ModelAdmin):
         )
 
     def save_model(self, request, obj, form, change):
+        # O orçamento deve enxergar os itens finais enviados pelos inlines.
+        obj._custos_adiar_snapshot = True
         if change and form.changed_data:
             from documentos.services.assinaturas import substituir_assinaturas_do_objeto
 
@@ -356,6 +358,12 @@ class PropostaAdmin(admin.ModelAdmin):
             obj.assinatura_autorizada_em = None
         super().save_model(request, obj, form, change)
         obj.atualizar_total()
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        form.instance.atualizar_total()
+        from custos.services import integrar_proposta
+        integrar_proposta(form.instance)
 
     def save_formset(self, request, form, formset, change):
         movimentacoes = self._movimentacoes_itens_proposta(formset)
@@ -487,10 +495,15 @@ class PropostaAdmin(admin.ModelAdmin):
 
     def _pdf_atual(self, request, proposta):
         from .pdf import gerar_pdf_proposta
-        from .views import EMPRESA_PROPOSTA, _contexto_proposta_pdf
+        from .views import (
+            EMPRESA_PROPOSTA,
+            _contexto_proposta_para_pdf,
+            _contexto_proposta_pdf,
+        )
 
         contexto = _contexto_proposta_pdf(request, proposta)
-        return gerar_pdf_proposta(proposta, EMPRESA_PROPOSTA, contexto).getvalue(), contexto
+        contexto_pdf = _contexto_proposta_para_pdf(contexto)
+        return gerar_pdf_proposta(proposta, EMPRESA_PROPOSTA, contexto_pdf).getvalue(), contexto_pdf
 
     def assinar_digitalmente_view(self, request, object_id):
         obj = self.get_object(request, object_id)

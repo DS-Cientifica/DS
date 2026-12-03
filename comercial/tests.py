@@ -920,6 +920,13 @@ class PropostaAssinaturaTests(TestCase):
         proposta.refresh_from_db()
         self.assertEqual(proposta.assinatura_autorizada_por, self.usuario)
         self.assertIsNotNone(proposta.assinatura_autorizada_em)
+        PropostaMovimentacao.objects.create(
+            proposta=proposta,
+            usuario=self.usuario,
+            tipo="alteracao",
+            revisao="00",
+            descricao="Item alterado: histórico interno de teste",
+        )
 
         self.client.force_login(self.usuario)
         formulario = self.client.get(
@@ -935,6 +942,7 @@ class PropostaAssinaturaTests(TestCase):
         self.assertContains(impressao, proposta.assinatura_imagem.url)
         self.assertContains(impressao, "Responsável Comercial")
         self.assertContains(impressao, "Parcelado")
+        self.assertNotContains(impressao, "Histórico dos itens da proposta")
 
         download = self.client.get(reverse("download_pdf_proposta", args=[proposta.pk]))
         self.assertEqual(download.status_code, 200)
