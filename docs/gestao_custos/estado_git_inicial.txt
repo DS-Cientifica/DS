@@ -1,0 +1,31 @@
+ M calibracao/admin.py
+ M calibracao/models.py
+ M calibracao/templates/admin/calibracao/calibracao/change_form.html
+ M core/admin.py
+ M core/templatetags/admin_navigation.py
+ M static/js/admin_calibracao_etiqueta_qr.js
+?? calibracao/migrations/0055_calibracaotrena_trenapadrao_trenaponto_trenaleitura_and_more.py
+?? calibracao/migrations/0056_trenaincertezafonte_trenacorrelacao_and_more.py
+?? calibracao/migrations/0057_trenaponto_fator_abrangencia.py
+?? calibracao/migrations/0058_calibracaotrena_modelo_calculo.py
+?? calibracao/migrations/0059_calibracaotrena_aprovado_em_and_more.py
+?? calibracao/migrations/0060_calibracaotrena_etiqueta_qr_and_more.py
+?? calibracao/migrations/0061_alter_calibracaotrena_options.py
+?? calibracao/services/trena_calculation.py
+?? calibracao/services/trena_fluxo.py
+?? calibracao/services/trena_padroes.py
+?? calibracao/services/trena_pendencias.py
+?? calibracao/services/trena_rascunho.py
+?? calibracao/templates/admin/calibracao/calibracaotrena/
+?? calibracao/templates/calibracao/trena_previa.html
+?? calibracao/test_trena_admin_http.py
+?? calibracao/test_trena_calculation.py
+?? calibracao/test_trena_fluxo.py
+?? calibracao/test_trena_persistencia.py
+?? calibracao/trena_admin.py
+?? calibracao/trena_models.py
+?? calibracao/trena_test_urls.py
+?? docs/calibracao_trenas/
+?? docs/gestao_custos/
+?? static/js/admin_calibracao_padroes_dropdown.js
+?? static/js/trena_admin_experimental.js

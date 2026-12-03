@@ -1,0 +1,18 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'custos/custos.css' %}">{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'inicio' %}">Início</a> › <a href="{% url 'custos:dashboard' %}">Gestão de Custos</a> › {{ title }}</div>{% endblock %}
+{% block content %}<div class="custos">
+<nav class="custos-nav" aria-label="Gestão de Custos">
+<a href="{% url 'custos:dashboard' %}">Dashboard</a>
+<a href="{% url 'admin:custos_operacaoeconomica_changelist' %}">Operações</a>
+<a href="{% url 'admin:custos_lancamento_changelist' %}">Lançamentos e atividades</a>
+<a href="{% url 'custos:relatorio' %}">Relatórios</a>
+<a href="{% url 'custos:historico' %}">Base histórica</a>
+<a href="{% url 'custos:conciliacao' %}">Conciliação</a>
+<a href="{% url 'admin:custos_simulacaopreco_changelist' %}">Formação de preços</a>
+<a href="{% url 'admin:app_list' 'custos' %}">Cadastros e configurações</a>
+</nav>
+{% block custos_content %}{% endblock %}
+</div>{% endblock %}
+

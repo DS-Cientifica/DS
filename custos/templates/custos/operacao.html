@@ -1,0 +1,51 @@
+{% extends "custos/base.html" %}
+{% block custos_content %}
+<p>{{ op.cliente|default:"Cliente ainda não convertido" }} · {{ op.get_modalidade_display }} · {{ op.get_etapa_display }} · <strong>{{ op.get_situacao_display }}</strong></p>
+{% for alerta in alertas %}<p class="custos-aviso">{{ alerta.texto }} <strong>{{ alerta.acao }}</strong> Responsável: {{ alerta.responsavel }}.</p>{% endfor %}
+{% if resumo.orcamento.snapshot.cobertura == 'sem_estimativa' %}<p class="custos-aviso">Orçamento sem estimativa de custos. Cadastre os custos previstos ainda a incorrer e aprove uma revisão antes de usar a margem para decidir.</p>{% endif %}
+{% if divergencia %}<p class="custos-aviso">A proposta foi alterada após a aprovação econômica. O orçamento histórico foi preservado; analise os valores e registre uma revisão.</p>{% endif %}
+{% if resumo.rascunhos %}<p class="custos-aviso">{{ resumo.rascunhos }} lançamento(s) em rascunho não compõem os indicadores.</p>{% endif %}
+<div class="custos-cards">
+<article><span>Receita contratada</span><strong>{{ resumo.contratada|floatformat:2 }}</strong></article>
+<article><span>Custo aprovado</span><strong>{{ resumo.custo_previsto|floatformat:2 }}</strong></article>
+<article><span>Custo realizado</span><strong>{{ resumo.custo|floatformat:2 }}</strong></article>
+<article><span>Desvio de custo (real − aprovado)</span><strong>{{ resumo.desvio_custo|floatformat:2 }}</strong></article>
+<article><span>Receita realizada por competência</span><strong>{{ resumo.receita|floatformat:2 }}</strong></article>
+<article><span>Receita líquida gerencial</span><strong>{{ resumo.receita_liquida|floatformat:2 }}</strong></article>
+<article><span>Custos comprometidos / provisionados</span><strong>{{ resumo.comprometido|floatformat:2 }} / {{ resumo.provisionado|floatformat:2 }}</strong></article>
+<article><span>Projeção de custo final</span><strong>{{ resumo.projecao_custo|floatformat:2 }}</strong></article>
+<article><span>Resultado realizado</span><strong>{{ resumo.resultado|floatformat:2 }}</strong></article>
+<article><span>Margem prevista / realizada</span><strong>{{ resumo.margem_prevista|floatformat:2|default:"—" }}% / {{ resumo.margem|floatformat:2|default:"—" }}%</strong></article>
+<article><span>Contribuição (receita líquida − variáveis)</span><strong>{{ resumo.contribuicao|floatformat:2 }}</strong></article>
+<article><span>Margem sobre receita líquida</span><strong>{{ resumo.margem_liquida|floatformat:2|default:"—" }}%</strong></article>
+<article><span>Resultado operacional gerencial</span><strong>{{ resumo.resultado_operacional|floatformat:2 }}</strong></article>
+<article><span>Recebimentos / pagamentos</span><strong>{{ resumo.recebimentos|floatformat:2 }} / {{ resumo.pagamentos|floatformat:2 }}</strong></article>
+<article><span>Saldo de caixa</span><strong>{{ resumo.caixa|floatformat:2 }}</strong></article>
+<article><span>Retrabalho e garantia</span><strong>{{ resumo.custo_garantia|floatformat:2 }}</strong></article>
+<article><span>Retorno sobre custo operacional</span><strong>{{ resumo.roi_operacional|floatformat:2|default:"—" }}%</strong></article>
+</div>
+<p class="custos-nota">Resultado = receita por competência − custo. Margem = resultado / receita × 100.
+Retorno operacional = resultado / custo × 100. Caixa = recebimentos − pagamentos.
+Custos previstos representam trabalho ainda a executar; a revisão soma esses valores aos custos já realizados.</p>
+<p>
+{% if perms.custos.add_lancamento %}<a class="button" href="{% url 'admin:custos_lancamento_add' %}?operacao={{ op.pk }}">Registrar custo, atividade ou receita</a>{% endif %}
+<a href="{% url 'admin:custos_lancamento_changelist' %}?operacao__id__exact={{ op.pk }}">Todos os lançamentos</a> ·
+<a href="{% url 'admin:custos_operacaoeconomica_change' op.pk %}">Cadastro da operação</a>
+</p>
+<h2>Vínculos comerciais e operacionais</h2>
+{% if op.proposta_id %}<p>Proposta: <a href="{% url 'admin:comercial_proposta_change' op.proposta_id %}">{{ op.proposta }}</a></p>{% endif %}
+<p>Ordens de serviço: {% for ordem in ordens %}<a href="{% url 'admin:calibracao_ordemservico_change' ordem.pk %}">{{ ordem }}</a> {% empty %}Sem OS vinculada à proposta.{% endfor %}</p>
+<p>Visitas: {% for visita in visitas %}<a href="{% url 'admin:planejamento_planejamentoservico_change' visita.pk %}">{{ visita }}</a> {% empty %}Sem visita vinculada à proposta.{% endfor %}</p>
+<h2>Últimos lançamentos</h2>
+<div class="custos-table"><table><thead><tr><th>Data</th><th>Descrição</th><th>Natureza</th><th>Cenário</th><th>Estado</th><th>Valor</th></tr></thead><tbody>
+{% for item in lancamentos %}<tr><td>{{ item.competencia|date:"d/m/Y" }}</td><td><a href="{% url 'admin:custos_lancamento_change' item.pk %}">{{ item }}</a></td><td>{{ item.get_natureza_display }}</td><td>{{ item.get_cenario_display }}</td><td>{{ item.get_estado_display }}</td><td>{% if item.sentido < 0 %}−{% endif %}{{ item.valor|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="6">Sem lançamentos.</td></tr>{% endfor %}
+</tbody></table></div>
+<h2>Orçamentos preservados</h2>
+<div class="custos-table"><table><thead><tr><th>Revisão</th><th>Data</th><th>Receita</th><th>Custo</th><th>Justificativa</th></tr></thead><tbody>
+{% for orc in orcamentos %}<tr><td>{{ orc.revisao }} / proposta {{ orc.revisao_proposta|default:"—" }}</td><td>{{ orc.criado_em|date:"d/m/Y H:i" }}</td><td>{{ orc.receita|floatformat:2 }}</td><td>{{ orc.custo|floatformat:2 }}</td><td>{{ orc.motivo }}</td></tr>{% empty %}<tr><td colspan="5">Sem orçamento aprovado.</td></tr>{% endfor %}</tbody></table></div>
+{% if perms.custos.gerenciar_custos and op.situacao != 'encerrada' %}
+<details><summary>Aprovar orçamento / registrar nova revisão</summary><form method="post">{% csrf_token %}<input type="hidden" name="acao" value="orcamento">{{ revisao_form.as_p }}<button type="submit">Preservar revisão aprovada</button></form></details>{% endif %}
+{% if perms.custos.encerrar_operacao %}<details><summary>Encerrar, reabrir ou marcar proposta não aprovada</summary><p>Revise saldos, pendências e diferenças entre competência e caixa. Justifique eventual saldo aberto ou custo sem saída de caixa.</p><form method="post">{% csrf_token %}<input type="hidden" name="acao" value="situacao">{{ situacao_form.as_p }}<button type="submit">Registrar alteração</button></form></details>{% endif %}
+<h2>Histórico</h2><ul>{% for e in historico %}<li>{{ e.criado_em|date:"d/m/Y H:i" }} · {{ e.usuario|default:"Integração comercial" }} · {{ e.acao }} — {{ e.descricao }}</li>{% empty %}<li>Sem eventos.</li>{% endfor %}</ul>
+{% endblock %}
+

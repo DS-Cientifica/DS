@@ -1,0 +1,15 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h2>{{ atividade }}</h2><p>{{ atividade.operacao }} · {{ atividade.get_estado_display }}</p>
+<p>Tempo concluído: {{ atividade.segundos }} segundos. O cronômetro continua salvo no servidor ao fechar esta página.</p>
+<p>Participantes: {% for p in participantes %}{{ p.colaborador.nome }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+<form method="post">{% csrf_token %}
+{% if atividade.estado == 'nova' %}<button name="acao" value="iniciar" type="submit">Iniciar</button>{% endif %}
+{% if atividade.estado == 'andamento' %}<button name="acao" value="pausar" type="submit">Pausar</button>{% endif %}
+{% if atividade.estado == 'pausada' %}<button name="acao" value="retomar" type="submit">Retomar</button>{% endif %}
+{% if atividade.estado == 'andamento' or atividade.estado == 'pausada' %}<button name="acao" value="finalizar" type="submit">Finalizar</button>{% endif %}
+</form>
+<h3>Intervalos registrados</h3><table><thead><tr><th>Início</th><th>Fim</th></tr></thead><tbody>{% for i in intervalos %}<tr><td>{{ i.inicio|date:"d/m/Y H:i:s" }}</td><td>{{ i.fim|date:"d/m/Y H:i:s"|default:"Em andamento" }}</td></tr>{% empty %}<tr><td colspan="2">Sem intervalos.</td></tr>{% endfor %}</tbody></table>
+{% if atividade.estado == 'nova' %}<details><summary>Registrar período manualmente</summary><form method="post">{% csrf_token %}<input type="hidden" name="acao" value="manual">{{ manual_form.as_p }}<button type="submit">Registrar período</button></form></details>{% endif %}
+<p><a href="{% url 'admin:custos_atividade_changelist' %}">Voltar às atividades</a></p>
+{% endblock %}

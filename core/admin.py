@@ -29,9 +29,11 @@ _CALIBRACAO_MODEL_FAMILIES = (
         "EsfigmomanometroIncertezaPonto",
         "EsfigmomanometroEnsaioVazamento",
     ),
+    ("CalibracaoTrena", "TrenaPonto", "TrenaPadrao"),
 )
 
 _CALIBRACAO_FAMILY_LABELS = {
+    "CalibracaoTrena": "Calibração de trenas",
     "CalibracaoPH": "Calibração de pH",
     "Calibracao": "Calibrações gerais",
     "CalibracaoBalanca": "Calibração de balanças",
@@ -193,9 +195,12 @@ def _get_urls():
 
 
 admin.site.get_urls = _get_urls
-
-admin.site.site_header = "DS Científica"
-admin.site.site_title = "Sistema DS Científica"
+
+
+admin.site.site_header = "DS Científica"
+
+admin.site.site_title = "Sistema DS Científica"
+
 admin.site.index_title = "Área de Desenvolvimento"
 admin.site.index_template = "admin/development_index.html"
 

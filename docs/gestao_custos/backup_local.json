@@ -1,0 +1,7 @@
+{
+  "arquivo": "C:\\Users\\User\\Documents\\AXION\\backups\\axion_antes_custos_20261202_015259.dump",
+  "bytes": 2394591,
+  "validacao": "pg_restore --list; restauração completa não executada",
+  "data_local": "20261202_015259",
+  "banco": "axion_db"
+}

@@ -1,0 +1,8 @@
+{% extends "custos/base.html" %}{% block custos_content %}
+<p>Conciliação por origem: alterações no financeiro são apresentadas como diferenças até a sincronização autorizada. Pagamentos e recebimentos não são somados novamente aos custos e receitas.</p>
+<div class="custos-table"><table><thead><tr><th>Origem / operação</th><th>Diferenças e ação</th></tr></thead><tbody>{% for v, texto in linhas %}<tr><td><a href="{% url 'admin:custos_vinculofinanceiro_change' v.pk %}">{{ v }}</a></td><td>{{ texto }}</td></tr>{% empty %}<tr><td colspan="2">Sem contas vinculadas.</td></tr>{% endfor %}</tbody></table></div>
+<p>Página {{ page.number }} de {{ page.paginator.num_pages }} {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Próxima</a>{% endif %}{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Anterior</a>{% endif %}</p>
+<h2>Custos indiretos e não apropriados</h2><div class="custos-table"><table><thead><tr><th>Rateio</th><th>Original</th><th>Apropriado</th><th>Não apropriado / ociosidade</th></tr></thead><tbody>
+{% for r in rateios %}<tr><td><a href="{% url 'admin:custos_rateio_change' r.pk %}">{{ r }}</a></td><td>{{ r.valor|floatformat:2 }}</td><td>{{ r.snapshot.apropriado|default:"Pendente" }}</td><td>{{ r.snapshot.nao_apropriado|default:"Pendente" }}</td></tr>{% empty %}<tr><td colspan="4">Sem rateios.</td></tr>{% endfor %}</tbody></table></div>
+<p>Conciliação: custo original = valor apropriado + valor não apropriado. O original não é somado novamente às parcelas.</p>{% endblock %}
+

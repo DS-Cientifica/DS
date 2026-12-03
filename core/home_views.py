@@ -43,6 +43,23 @@ def _montar_modulos(user):
     )
     modulos = [
         {
+            "titulo": "Gestão de Custos",
+            "app_label": "custos",
+            "descricao": "Custos, precificação e rentabilidade das operações.",
+            "icone": "finance",
+            "tom": "teal",
+            "itens": [
+                _item("Dashboard gerencial", "custos:dashboard", "custos.view_operacaoeconomica"),
+                _item("Operações econômicas", "admin:custos_operacaoeconomica_changelist", "custos.view_operacaoeconomica"),
+                _item("Atividades, deslocamentos e lançamentos", "admin:custos_lancamento_changelist", "custos.view_lancamento"),
+                _item("Relatórios de rentabilidade", "custos:relatorio", "custos.view_operacaoeconomica"),
+                _item("Formação de preços", "admin:custos_simulacaopreco_changelist", "custos.view_simulacaopreco"),
+                _item("Custos de recursos", "admin:custos_tarifarecurso_changelist", "custos.view_tarifarecurso"),
+                _item("Fixos, indiretos e rateios", "admin:custos_rateio_changelist", "custos.view_rateio"),
+                _item("Integração financeira", "admin:custos_vinculofinanceiro_changelist", "custos.view_vinculofinanceiro"),
+            ],
+        },
+        {
             "titulo": "Comercial",
             "app_label": "comercial",
             "descricao": "Clientes, propostas, produtos e relacionamento comercial.",

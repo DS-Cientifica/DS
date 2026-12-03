@@ -938,6 +938,9 @@ class Proposta(models.Model):
                 resultado_anterior,
             ):
                 self.criar_conta_receber_pendente(ordem_servico=ordem_servico)
+            if not getattr(self, "_custos_adiar_snapshot", False):
+                from custos.services import integrar_proposta
+                integrar_proposta(self)
 
     def __str__(self):
         return self.codigo

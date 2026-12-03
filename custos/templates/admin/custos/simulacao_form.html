@@ -1,0 +1,15 @@
+{% extends "admin/change_form.html" %}
+{% block after_field_sets %}{{ block.super }}
+{% if original.resultado %}<section class="module"><h2>Memória de cálculo — R$</h2><div style="padding:16px">
+<p>{{ original.resultado.formula }}</p><p>{{ original.resultado.formula_lista }}</p>
+<table><tbody><tr><th>Preço líquido</th><td>{{ original.resultado.preco_liquido }}</td></tr>
+<tr><th>Preço de lista com desconto previsto</th><td>{{ original.resultado.preco_lista }}</td></tr>
+<tr><th>Preço de equilíbrio</th><td>{{ original.resultado.preco_equilibrio }}</td></tr>
+<tr><th>Preço mínimo autorizado</th><td>{{ original.resultado.preco_minimo }}</td></tr>
+<tr><th>Desconto máximo sobre a lista</th><td>{{ original.resultado.desconto_maximo }} ({{ original.resultado.desconto_maximo_percentual }}%)</td></tr>
+<tr><th>Markup sobre custo (%)</th><td>{{ original.resultado.markup_percentual }}</td></tr>
+<tr><th>Margem efetiva sobre receita (%)</th><td>{{ original.resultado.margem_efetiva }}</td></tr>
+<tr><th>Resultado após percentuais</th><td>{{ original.resultado.resultado }}</td></tr></tbody></table>
+<p>{{ original.resultado.premissas }}</p><p>A simulação não altera o preço do catálogo nem propostas existentes.</p></div></section>{% endif %}
+{% endblock %}
+

@@ -12,6 +12,7 @@ MODELOS_CALIBRACAO = {
     "calibracaocondutividade",
     "calibracaoph",
     "calibracaobalanca",
+    "calibracaotrena",
     "calibracaodispositivosegurancapressao",
     "calibracaoesfigmomanometro",
 }

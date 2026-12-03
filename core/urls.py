@@ -20,6 +20,7 @@ urlpatterns = [
     path("calibracao/", include("calibracao.urls")),
     path("comercial/", include("comercial.urls")),
     path("financeiro/", include("financeiro.urls")),
+    path("custos/", include("custos.urls")),
     path("documentos/", include("documentos.urls")),
     path("", include("certificados.urls")),
 ]

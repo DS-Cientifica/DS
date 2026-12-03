@@ -130,6 +130,7 @@ class PaginaInicialTests(TestCase):
         self.assertEqual(
             [modulo["titulo"] for modulo in response.context["grupos"][0]["modulos"]],
             [
+                "Gestão de Custos",
                 "Comercial",
                 "Financeiro",
                 "Gestão",

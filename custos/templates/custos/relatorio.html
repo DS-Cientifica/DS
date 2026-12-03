@@ -1,0 +1,14 @@
+{% extends "custos/base.html" %}
+{% block custos_content %}
+<form method="get" class="custos-filtros"><label>Agrupar por <select name="dimensao">{% for valor, nome in dimensoes %}<option value="{{ valor }}" {% if valor == dimensao %}selected{% endif %}>{{ nome }}</option>{% endfor %}</select></label>
+<label>De <input type="date" name="inicio" value="{{ request.GET.inicio }}"></label><label>Até <input type="date" name="fim" value="{{ request.GET.fim }}"></label>
+{% if request.GET.referencia %}<input type="hidden" name="referencia" value="{{ request.GET.referencia }}">{% endif %}
+<button type="submit">Consultar</button>{% if perms.custos.exportar_custos %}<button name="formato" value="csv" type="submit">CSV</button><button name="formato" value="xlsx" type="submit">XLSX</button><button name="formato" value="pdf" type="submit">PDF</button>{% endif %}</form>
+{% for erro in erros %}<p class="custos-aviso">{{ erro }}</p>{% endfor %}
+<p class="custos-nota">Cada lançamento entra uma única vez em cada agrupamento. Valores sem vínculo aparecem em “Sem atribuição”.
+Para avaliar margem por equipamento, visita ou produto, atribua também as receitas correspondentes. Nenhuma receita é rateada automaticamente.</p>
+<div class="custos-table"><table><thead><tr><th>Referência</th><th>Receita</th><th>Custo</th><th>Resultado</th><th>Margem %</th><th>Recebimentos</th><th>Pagamentos</th></tr></thead><tbody>
+{% for l in linhas %}<tr><td>{{ l.nome }}</td><td>{{ l.receita|floatformat:2 }}</td><td>{{ l.custo|floatformat:2 }}</td><td>{{ l.resultado|floatformat:2 }}</td><td>{{ l.margem|floatformat:2|default:"—" }}</td><td>{{ l.recebimentos|floatformat:2 }}</td><td>{{ l.pagamentos|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="7">Nenhum lançamento confirmado no período.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}
+

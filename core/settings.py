@@ -83,6 +83,7 @@ INSTALLED_APPS = [
     "manutencao.apps.ManutencaoConfig",
     "comercial",
     "financeiro",
+    "custos.apps.CustosConfig",
     "qualidade",
     "planejamento.apps.PlanejamentoConfig",
     "gestao.apps.GestaoConfig",

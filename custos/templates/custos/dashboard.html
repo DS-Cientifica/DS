@@ -1,0 +1,27 @@
+{% extends "custos/base.html" %}
+{% block custos_content %}
+<p>Valores em R$. Custos e receitas por competência; entradas e saídas de caixa em indicadores separados.</p>
+<form method="get" class="custos-filtros"><label>Buscar operação ou cliente <input name="q" value="{{ busca }}"></label>
+<label>Situação <select name="situacao"><option value="">Todas</option><option value="aberta" {% if situacao == 'aberta' %}selected{% endif %}>Aberta</option><option value="perdida" {% if situacao == 'perdida' %}selected{% endif %}>Proposta não aprovada</option><option value="encerrada" {% if situacao == 'encerrada' %}selected{% endif %}>Encerrada</option></select></label>
+<button type="submit">Filtrar</button></form>
+<div class="custos-cards">
+<article><span>Receita por competência</span><strong>{{ totais.receita|floatformat:2 }}</strong></article>
+<article><span>Custos realizados</span><strong>{{ totais.custo|floatformat:2 }}</strong></article>
+<article><span>Resultado gerencial</span><strong>{{ totais.resultado|floatformat:2 }}</strong></article>
+<article><span>Margem realizada</span><strong>{{ totais.margem|floatformat:2|default:"—" }}%</strong></article>
+<article><span>Saldo de caixa da operação</span><strong>{{ totais.caixa|floatformat:2 }}</strong></article>
+<article><span>Custos de propostas perdidas</span><strong>{{ totais.perdas|floatformat:2 }}</strong></article>
+</div>
+{% if perms.custos.add_operacaoeconomica %}<p><a class="button" href="{% url 'admin:custos_operacaoeconomica_add' %}">Nova operação econômica</a></p>{% endif %}
+<div class="custos-table"><table><caption>Rentabilidade por operação</caption><thead><tr><th>Operação / cliente</th><th>Situação</th><th>Contratada</th><th>Custo aprovado</th><th>Custo real</th><th>Resultado real</th><th>Pendências</th></tr></thead><tbody>
+{% for op, r in linhas %}<tr><td><a href="{% url 'custos:operacao' op.pk %}">{{ op }}</a><br><small>{{ op.cliente|default:"Prospecção sem cliente" }}</small></td><td>{{ op.get_situacao_display }}</td><td>{{ r.contratada|floatformat:2 }}</td><td>{{ r.custo_previsto|floatformat:2 }}</td><td>{{ r.custo|floatformat:2 }}</td><td>{{ r.resultado|floatformat:2 }}</td><td>{% if not r.orcamento %}Sem orçamento aprovado{% elif r.orcamento.snapshot.cobertura == 'sem_estimativa' %}Estimativa de custos pendente{% endif %}{% if r.rascunhos %} · {{ r.rascunhos }} rascunho(s){% endif %}</td></tr>
+{% empty %}<tr><td colspan="7">Nenhuma operação cadastrada. Crie a referência econômica antes da prospecção ou aprove uma proposta para vinculá-la automaticamente.</td></tr>{% endfor %}
+</tbody></table></div>
+<p>{{ page.paginator.count }} operação(ões) · Página {{ page.number }} de {{ page.paginator.num_pages }}.
+{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}&amp;q={{ busca|urlencode }}&amp;situacao={{ situacao }}">Anterior</a>{% endif %}
+{% if page.has_next %}<a href="?page={{ page.next_page_number }}&amp;q={{ busca|urlencode }}&amp;situacao={{ situacao }}">Próxima</a>{% endif %}</p>
+<p class="custos-nota">Indicadores consideram somente lançamentos confirmados. A ausência de registros não comprova ausência de custos. Margens com receita zero ficam sem percentual.</p>
+<h2>Evolução mensal — últimos 12 meses com movimentos</h2>
+<div class="custos-table"><table><thead><tr><th>Mês</th><th>Receita</th><th>Custo</th></tr></thead><tbody>{% for m in mensal %}<tr><td>{{ m.mes|date:"m/Y" }}</td><td><meter min="0" max="{{ m.escala|stringformat:'f' }}" value="{{ m.receita|stringformat:'f' }}" aria-label="Receita mensal"></meter> R$ {{ m.receita|floatformat:2 }}</td><td><meter min="0" max="{{ m.escala|stringformat:'f' }}" value="{{ m.custo|stringformat:'f' }}" aria-label="Custo mensal"></meter> R$ {{ m.custo|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="3">Sem movimentos confirmados.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}
+
