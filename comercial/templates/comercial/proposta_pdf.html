@@ -633,8 +633,8 @@
                         <tr>
                             <th>Pagamento</th>
                             <td>{{ proposta.prazo_pagamento|default:"A combinar" }}</td>
-                            <th>Frete</th>
-                            <td>{{ frete }}</td>
+                            <th>Faturamento</th>
+                            <td>{{ tipo_faturamento|default:"A definir" }}</td>
                         </tr>
                         <tr>
                             <th>Execução</th>
@@ -643,10 +643,10 @@
                             <td>{{ proposta.prazo_execucao|default:"10 dias úteis" }}</td>
                         </tr>
                         <tr>
+                            <th>Frete</th>
+                            <td>{{ frete }}</td>
                             <th>Validade</th>
                             <td>{{ proposta.validade|date:"d/m/Y"|default:"-" }}</td>
-                            <th></th>
-                            <td></td>
                         </tr>
                     </tbody>
                 </table>

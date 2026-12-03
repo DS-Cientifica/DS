@@ -900,6 +900,7 @@ class PropostaAssinaturaTests(TestCase):
             assinatura_nome="Responsável Comercial",
             assinatura_cargo="Direção da DS Científica",
             incluir_assinatura_pdf=True,
+            tipo_faturamento="parcelado",
         )
         proposta_admin = PropostaAdmin(Proposta, admin.site)
         proposta_admin.save_model(
@@ -933,6 +934,7 @@ class PropostaAssinaturaTests(TestCase):
         self.assertEqual(impressao.status_code, 200)
         self.assertContains(impressao, proposta.assinatura_imagem.url)
         self.assertContains(impressao, "Responsável Comercial")
+        self.assertContains(impressao, "Parcelado")
 
         download = self.client.get(reverse("download_pdf_proposta", args=[proposta.pk]))
         self.assertEqual(download.status_code, 200)

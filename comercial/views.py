@@ -298,6 +298,7 @@ def _contexto_proposta_pdf(request, proposta):
         "total": _formatar_moeda(proposta.total),
         "local_execucao": proposta.get_local_execucao_display(),
         "frete": proposta.get_frete_display(),
+        "tipo_faturamento": proposta.get_tipo_faturamento_display(),
         "status": proposta.get_status_display(),
         "imagens_pdf": imagens_pdf,
         "secao_imagens_numero": secao_imagens_numero,
