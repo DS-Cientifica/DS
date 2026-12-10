@@ -33,6 +33,16 @@ from projetos.models import (
 )
 
 
+class ProjetoCodigoAutomaticoTests(TestCase):
+    def test_codigo_automatico_usa_maior_sufixo_e_nao_count(self):
+        Projeto.objects.create(codigo="DEV-0002", nome="Existente 2")
+        Projeto.objects.create(codigo="DEV-0005", nome="Existente 5")
+
+        projeto = Projeto.objects.create(nome="Novo projeto")
+
+        self.assertEqual(projeto.codigo, "DEV-0006")
+
+
 class PreencherProjetoRetrofitBanhoCommandTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_superuser(

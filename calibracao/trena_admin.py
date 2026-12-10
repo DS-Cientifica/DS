@@ -1,4 +1,5 @@
 """Admin experimental de rascunhos. Habilitar somente em ambiente isolado."""
+from decimal import Decimal, InvalidOperation
 from django.contrib import admin, messages
 from django import forms
 from django.core.exceptions import ValidationError, PermissionDenied
@@ -36,13 +37,93 @@ class PontosFormSet(BaseInlineFormSet):
                 form.add_error("nominal", "Ponto nominal duplicado.")
             vistos.add(valor)
 
+    def save(self, commit=True):
+        objetos = super().save(commit=commit)
+        if not commit:
+            return objetos
+        for form in self.forms:
+            ponto = form.instance
+            if not ponto.pk or not form.cleaned_data:
+                continue
+            texto = (form.cleaned_data.get("leituras_medidas") or "").strip()
+            # Campo vazio não remove leituras já registradas; isso evita perda
+            # acidental ao salvar somente a identificação do ponto.
+            if not texto:
+                continue
+            valores = []
+            for item in texto.replace(",", ".").replace(";", " ").split():
+                try:
+                    valor = Decimal(item)
+                except (InvalidOperation, ValueError):
+                    continue
+                if valor.is_finite():
+                    valores.append(valor)
+            existentes = list(ponto.leituras.order_by("ordem"))
+            for ordem, valor in enumerate(valores, start=1):
+                if ordem <= len(existentes):
+                    leitura = existentes[ordem - 1]
+                    if leitura.valor != valor:
+                        leitura.valor = valor
+                        leitura.save(update_fields=("valor",))
+                else:
+                    TrenaLeitura.objects.create(ponto=ponto, ordem=ordem, valor=valor)
+        return objetos
+
+
+class PontoInlineForm(forms.ModelForm):
+    leituras_medidas = forms.CharField(
+        label="Leituras repetidas",
+        required=False,
+        help_text="Informe os valores separados por espaço, vírgula ou ponto e vírgula. O campo vazio preserva leituras já salvas.",
+        widget=forms.TextInput(attrs={"size": 28, "placeholder": "ex.: 1,000 1,001 1,000"}),
+    )
+
+    class Meta:
+        model = TrenaPonto
+        fields = ("ordem", "nominal", "referencia", "fator_abrangencia", "observacoes")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.initial["leituras_medidas"] = " ".join(
+                str(valor) for valor in self.instance.leituras.order_by("ordem").values_list("valor", flat=True)
+            )
+
+    def clean_leituras_medidas(self):
+        texto = (self.cleaned_data.get("leituras_medidas") or "").strip()
+        if not texto:
+            return ""
+        valores = texto.replace(",", ".").replace(";", " ").split()
+        for item in valores:
+            try:
+                valor = Decimal(item)
+            except (InvalidOperation, ValueError):
+                raise forms.ValidationError("Use somente números separados por espaço, vírgula ou ponto e vírgula.")
+            if not valor.is_finite():
+                raise forms.ValidationError("As leituras devem ser números finitos.")
+        return texto
+
 
 class PontoInline(admin.TabularInline):
     model = TrenaPonto
+    form = PontoInlineForm
     formset = PontosFormSet
     extra = 1
     can_delete = False
-    fields = ("ordem", "nominal", "referencia", "observacoes")
+    readonly_fields = ("previsao_resultado",)
+    fields = ("ordem", "nominal", "referencia", "fator_abrangencia", "leituras_medidas", "previsao_resultado", "observacoes")
+
+    @admin.display(description="Prévia (média / erro / correção)")
+    def previsao_resultado(self, obj):
+        if not obj or not obj.pk:
+            return "Após salvar o ponto"
+        try:
+            resultado = calcular_ponto_indicacao(obj)
+        except ValidationError as exc:
+            return "; ".join(exc.messages)
+        if not resultado:
+            return "Leituras ou referência incompletas"
+        return f"{resultado['media']} / {resultado['erro']} / {resultado['correcao']}"
 
 
 class LeituraInline(admin.TabularInline):
@@ -198,6 +279,15 @@ class TrenaAssinaturaForm(forms.Form):
         return arquivo
 
 
+class TrenaPadraoInline(admin.TabularInline):
+    model = TrenaPadrao
+    extra = 1
+    can_delete = False
+    fields = ("padrao", "funcao", "identificacao_historica")
+    readonly_fields = ("identificacao_historica",)
+    autocomplete_fields = ("padrao",)
+
+
 class TrenaAdmin(admin.ModelAdmin):
     form = TrenaRascunhoForm
     change_form_template = "admin/calibracao/calibracaotrena/change_form.html"
@@ -208,7 +298,7 @@ class TrenaAdmin(admin.ModelAdmin):
     list_filter = ("status", "tipo", "unidade")
     autocomplete_fields = ("instrumento", "procedimento")
     readonly_fields = ("pendencias", "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "motivo_rejeicao", "certificado_numero", "certificado_pdf", "validacao_metrologica_aprovada", "modelo_calculo_versao", "modelo_calculo_snapshot", "criado_por", "criado_em", "atualizado_em")
-    inlines = (PontoInline,)
+    inlines = (TrenaPadraoInline, PontoInline)
     actions = ("gerar_pontos_sugeridos", "enviar_para_revisao", "aprovar_em_ambiente_de_teste")
     fieldsets = (
         ("Identificação", {"fields": ("instrumento", "data_calibracao", "tipo", "procedimento", "metodo_descricao", "modelo_calculo", "origem_certificado", "etiqueta_qr_selecionada")}),
@@ -357,6 +447,16 @@ class TrenaAdmin(admin.ModelAdmin):
         if not obj.pk:
             obj.criado_por = request.user
         super().save_model(request, obj, form, change)
+
+    def save_formset(self, request, form, formset, change):
+        if formset.model is TrenaPadrao:
+            novos = formset.save(commit=False)
+            for registro in novos:
+                if registro._state.adding:
+                    registrar_padrao(registro.calibracao_id, registro.padrao_id, registro.funcao)
+            formset.save_m2m()
+            return
+        super().save_formset(request, form, formset, change)
 
     @admin.display(description="PDF interno")
     def certificado_pdf_link(self, obj):

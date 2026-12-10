@@ -1,3 +1,4 @@
+import re
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -104,8 +105,14 @@ class Projeto(models.Model):
         return f"{self.codigo} - {self.nome}"
 
     def gerar_codigo(self):
-        ultimo = Projeto.objects.exclude(codigo="").filter(codigo__startswith="DEV-").count() + 1
-        return f"DEV-{ultimo:04d}"
+        # ``count() + 1`` reutiliza códigos quando há lacunas, por exemplo
+        # após a exclusão de um projeto, e causa colisão na restrição UNIQUE.
+        maior = 0
+        for codigo in Projeto.objects.filter(codigo__startswith="DEV-").values_list("codigo", flat=True):
+            correspondencia = re.fullmatch(r"DEV-(\d+)", codigo or "")
+            if correspondencia:
+                maior = max(maior, int(correspondencia.group(1)))
+        return f"DEV-{maior + 1:04d}"
 
     def save(self, *args, **kwargs):
         if not self.codigo:

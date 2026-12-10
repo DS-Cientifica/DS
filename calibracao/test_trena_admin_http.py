@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from decimal import Decimal
 from django.test import TestCase, override_settings
 from clientes.models import Cliente
 from calibracao.models import Instrumento
@@ -20,12 +21,46 @@ class TrenaAdminHttpTests(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Capacidade")
-        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "fita_analogica", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "condicoes_ambientais": "{}", "inspecao": "{}", "pontos-TOTAL_FORMS": "1", "pontos-INITIAL_FORMS": "0", "pontos-MIN_NUM_FORMS": "0", "pontos-MAX_NUM_FORMS": "1000", "pontos-0-ordem": "1", "pontos-0-nominal": "1", "pontos-0-referencia": "1", "_save": "Salvar"}
+        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "fita_analogica", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "condicoes_ambientais": "{}", "inspecao": "{}", "padroes_utilizados-TOTAL_FORMS": "0", "padroes_utilizados-INITIAL_FORMS": "0", "pontos-TOTAL_FORMS": "1", "pontos-INITIAL_FORMS": "0", "pontos-MIN_NUM_FORMS": "0", "pontos-MAX_NUM_FORMS": "1000", "pontos-0-ordem": "1", "pontos-0-nominal": "1", "pontos-0-referencia": "1", "_save": "Salvar"}
         response = self.client.post(url, data)
         self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
         obj = CalibracaoTrena.objects.get(instrumento=self.instrumento)
         self.assertEqual(obj.criado_por, self.admin_user)
         self.assertEqual(obj.pontos.count(), 1)
+
+    def test_planilha_do_ponto_salva_leituras_repetidas(self):
+        from calibracao.trena_models import TrenaLeitura
+        self.client.force_login(self.admin_user)
+        url = "/admin/calibracao/calibracaotrena/add/"
+        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "fita_analogica", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "padroes_utilizados-TOTAL_FORMS": "0", "padroes_utilizados-INITIAL_FORMS": "0", "pontos-TOTAL_FORMS": "1", "pontos-INITIAL_FORMS": "0", "pontos-MIN_NUM_FORMS": "0", "pontos-MAX_NUM_FORMS": "1000", "pontos-0-ordem": "1", "pontos-0-nominal": "1", "pontos-0-referencia": "1", "pontos-0-fator_abrangencia": "2", "pontos-0-leituras_medidas": "1,000; 1,001; 0,999", "_save": "Salvar"}
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
+        ponto = CalibracaoTrena.objects.get(instrumento=self.instrumento).pontos.get()
+        self.assertEqual(list(TrenaLeitura.objects.filter(ponto=ponto).values_list("valor", flat=True)), [Decimal("1.000"), Decimal("1.001"), Decimal("0.999")])
+
+    def test_planilha_associa_padrao_com_snapshot(self):
+        from datetime import date
+        from calibracao.models import Padrao
+        from calibracao.trena_models import TrenaPadrao
+        self.client.force_login(self.admin_user)
+        padrao = Padrao.objects.create(codigo="DSP-INLINE", descricao="Padrão inline", numero_certificado="CERT-INLINE", data_calibracao=date(2025, 1, 1), vencimento=date(2027, 1, 1))
+        url = "/admin/calibracao/calibracaotrena/add/"
+        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "laser", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "padroes_utilizados-TOTAL_FORMS": "1", "padroes_utilizados-INITIAL_FORMS": "0", "padroes_utilizados-0-padrao": str(padrao.pk), "padroes_utilizados-0-funcao": "referência", "pontos-TOTAL_FORMS": "0", "pontos-INITIAL_FORMS": "0", "_save": "Salvar"}
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
+        registro = TrenaPadrao.objects.get(padrao=padrao)
+        self.assertEqual(registro.identificacao_historica["numero_certificado"], "CERT-INLINE")
+
+    def test_planilha_exibe_previa_do_resultado_por_ponto(self):
+        self.client.force_login(self.admin_user)
+        calibracao = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao="2026-01-01", tipo="fita_analogica", unidade="m", capacidade=5, faixa_inicial=0, faixa_final=5, modelo_calculo="indicacao_referencia")
+        from calibracao.trena_models import TrenaPonto, TrenaLeitura
+        ponto = TrenaPonto.objects.create(calibracao=calibracao, ordem=1, nominal=1, referencia=1)
+        TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="1.1")
+        response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Prévia (média / erro / correção)")
+        self.assertContains(response, "1.100000000 / 0.100000000 / -0.100000000")
 
     def test_usuario_sem_permissao_nao_acessa(self):
         self.client.force_login(self.staff_user)
@@ -111,7 +146,7 @@ class TrenaAdminHttpTests(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Temperatura inicial")
-        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "laser", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "temperatura_inicial": "23.50", "umidade_inicial": "45.00", "inspecao": "{}", "pontos-TOTAL_FORMS": "0", "pontos-INITIAL_FORMS": "0", "_save": "Salvar"}
+        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "laser", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "temperatura_inicial": "23.50", "umidade_inicial": "45.00", "inspecao": "{}", "padroes_utilizados-TOTAL_FORMS": "0", "padroes_utilizados-INITIAL_FORMS": "0", "pontos-TOTAL_FORMS": "0", "pontos-INITIAL_FORMS": "0", "_save": "Salvar"}
         response = self.client.post(url, data)
         self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
         calibracao.refresh_from_db()
@@ -130,7 +165,7 @@ class TrenaAdminHttpTests(TestCase):
         c = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao=date(2026, 1, 1), tipo="fita_analogica", unidade="m", capacidade=5, faixa_inicial=0, faixa_final=5, inspecao={"legado": "preservado"})
         url = f"/admin/calibracao/calibracaotrena/{c.pk}/change/"
         self.assertContains(self.client.get(url), "Integridade da fita")
-        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "fita_analogica", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "inspecao_fita": "inadequado", "inspecao_display": "nao_aplicavel", "pontos-TOTAL_FORMS": "0", "pontos-INITIAL_FORMS": "0", "_save": "Salvar"}
+        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "fita_analogica", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "inspecao_fita": "inadequado", "inspecao_display": "nao_aplicavel", "padroes_utilizados-TOTAL_FORMS": "0", "padroes_utilizados-INITIAL_FORMS": "0", "pontos-TOTAL_FORMS": "0", "pontos-INITIAL_FORMS": "0", "_save": "Salvar"}
         response = self.client.post(url, data)
         self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
         c.refresh_from_db()

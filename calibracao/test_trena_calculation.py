@@ -69,6 +69,22 @@ class CalculosTrenaTests(SimpleTestCase):
         self.assertEqual(compensacao_termica("10", "0.00001", "25", "20"), Decimal("0.00050"))
         self.assertEqual(compensacao_tracao("12", "10", "100", "2", "200"), Decimal("0.5"))
 
+    def test_caso_aceitacao_referencia_5000_30_mm(self):
+        """A referência corrigida produz erro +0,70 e correção -0,70 mm."""
+        from calibracao.services.trena_calculation import modelo_trena
+
+        nominal = modelo_trena(
+            "fita_analogica", "5000.00", ["5001.00"], correcao_padrao="0.30"
+        )
+        ja_corrigida = modelo_trena(
+            "fita_analogica", "5000.30", ["5001.00"], correcao_padrao="0.30",
+            referencia_ja_corrigida=True,
+        )
+        for resultado in (nominal, ja_corrigida):
+            self.assertEqual(resultado["referencia_corrigida"], Decimal("5000.30"))
+            self.assertEqual(resultado["erro"], Decimal("0.70"))
+            self.assertEqual(resultado["correcao"], Decimal("-0.70"))
+
     def test_modelos_nao_aplicam_tracao_ou_dilatacao_automaticamente_ao_laser(self):
         from calibracao.services.trena_calculation import modelo_trena
         resultado = modelo_trena(

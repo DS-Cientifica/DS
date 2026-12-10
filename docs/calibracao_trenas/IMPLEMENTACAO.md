@@ -176,3 +176,20 @@ Próximo passo: validar modelos e migração em banco de teste isolado; implemen
 ### Limitações e pendências metrológicas
 
 Os cálculos são infraestrutura parametrizada e não constituem validação metrológica automática. Antes de emitir certificados reais, o responsável técnico ainda deve aprovar os mensurandos, convenções de sinal, unidades, coeficientes dos materiais, fontes de incerteza, critérios de aceitação, referências normativas e exemplos independentes. A publicação continua bloqueada pelo fluxo de validação metrológica, assinatura e controle documental.
+
+## Atualização: caso de aceitação e guia operacional (07/12/2026)
+
+- IMPLEMENTADO: teste regressivo com `Lnominal = 5.000,00 mm`, `Cpadrão = +0,30 mm` e indicação `5.001,00 mm`, confirmando `Lref = 5.000,30 mm`, erro `+0,70 mm` e correção `-0,70 mm`.
+- IMPLEMENTADO: o mesmo resultado é confirmado quando `5.000,30 mm` é informado como referência já corrigida, sem dupla aplicação da correção do padrão.
+- DOCUMENTADO: `docs/calibracao_trenas/GUIA_USO.md` descreve preenchimento, rastreabilidade, fórmulas, exemplo, fluxo de revisão e limites de uso.
+- VALIDADO: 11 testes unitários de cálculo, `manage.py check`, `makemigrations --check --dry-run` e `git diff --check`.
+- STATUS: funcional para homologação local; ainda não validado pelo responsável técnico, não publicado para clientes e não enviado ao Render.
+
+## Atualização: planilha de pontos e leituras (08/12/2026)
+
+- IMPLEMENTADO: a tabela de pontos da calibração passou a exibir nominal, referência, fator de abrangência e leituras repetidas na mesma tela.
+- IMPLEMENTADO: leituras podem ser informadas separadas por espaço, vírgula ou ponto e vírgula; valores brutos são persistidos em `TrenaLeitura` por ordem.
+- PROTEÇÃO: salvar a linha sem preencher leituras não remove valores já registrados.
+- VALIDADO: 22 testes de cálculo e HTTP, `manage.py check`, `makemigrations --check --dry-run` e `git diff --check`.
+- STATUS: funcional em homologação local; a adequação do número de repetições, unidades, critérios e orçamento ainda requer revisão do responsável técnico.
+- IMPLEMENTADO: padrões utilizados também podem ser selecionados na tela principal, com validação da data de utilização e snapshot de rastreabilidade.
