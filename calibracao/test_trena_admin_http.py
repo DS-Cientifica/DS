@@ -63,14 +63,24 @@ class TrenaAdminHttpTests(TestCase):
 
     def test_planilha_exibe_previa_do_resultado_por_ponto(self):
         self.client.force_login(self.admin_user)
-        calibracao = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao="2026-01-01", tipo="fita_analogica", unidade="m", capacidade=5, faixa_inicial=0, faixa_final=5, modelo_calculo="indicacao_referencia")
+        calibracao = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao="2026-01-01", tipo="fita_analogica", unidade="m", capacidade=5, faixa_inicial=0, faixa_final=5, resolucao="0.001", modelo_calculo="indicacao_referencia")
         from calibracao.trena_models import TrenaPonto, TrenaLeitura
         ponto = TrenaPonto.objects.create(calibracao=calibracao, ordem=1, nominal=1, referencia=1)
         TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="1.1")
         response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Prévia (média / erro / correção)")
-        self.assertContains(response, "1.100000000 / 0.100000000 / -0.100000000")
+        self.assertContains(response, "1,100 / 0,100 / -0,100")
+
+    def test_previa_usa_zero_casas_quando_resolucao_e_unidade(self):
+        self.client.force_login(self.admin_user)
+        calibracao = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao="2026-01-01", tipo="fita_analogica", unidade="mm", capacidade=100, faixa_inicial=0, faixa_final=100, resolucao="1", modelo_calculo="indicacao_referencia")
+        from calibracao.trena_models import TrenaPonto, TrenaLeitura
+        ponto = TrenaPonto.objects.create(calibracao=calibracao, ordem=1, nominal=10, referencia=10)
+        TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="10.4")
+        response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "10 / 0 / 0")
 
     def test_usuario_sem_permissao_nao_acessa(self):
         self.client.force_login(self.staff_user)
@@ -189,7 +199,10 @@ class TrenaAdminHttpTests(TestCase):
 
     def test_previa_restrita_e_identificada_como_rascunho(self):
         from datetime import date
-        c = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao=date(2026, 1, 1), tipo="laser", unidade="m", capacidade=5, faixa_inicial=0, faixa_final=5)
+        c = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao=date(2026, 1, 1), tipo="laser", unidade="m", capacidade=5, faixa_inicial=0, faixa_final=5, resolucao="0.001", modelo_calculo="indicacao_referencia")
+        from calibracao.trena_models import TrenaPonto, TrenaLeitura
+        ponto = TrenaPonto.objects.create(calibracao=c, ordem=1, nominal=1, referencia=1)
+        TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="1.1")
         url = f"/admin/calibracao/calibracaotrena/{c.pk}/previa/"
         self.client.force_login(self.staff_user)
         self.assertEqual(self.client.get(url).status_code, 403)
@@ -198,3 +211,5 @@ class TrenaAdminHttpTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "NÃO É CERTIFICADO")
         self.assertContains(response, "TRENA-HTTP")
+        self.assertContains(response, "1,100")
+        self.assertContains(response, "0,100")

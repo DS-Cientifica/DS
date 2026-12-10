@@ -9,11 +9,32 @@ from django.urls import path, reverse
 from django.forms.models import BaseInlineFormSet
 from django.utils.html import format_html_join
 from .trena_models import CalibracaoTrena, TrenaPonto, TrenaLeitura, TrenaPadrao, TrenaIncertezaFonte, TrenaCorrelacao
+from .models import _formatar_decimal_por_resolucao
 from .services.trena_rascunho import adicionar_pontos_sugeridos, calcular_ponto_indicacao
 from .services.trena_padroes import registrar_padrao
 from .services.trena_pendencias import pendencias_rascunho
 from .services.trena_calculation import calcular_orcamento_ponto
 from .services.trena_fluxo import aprovar_em_teste, solicitar_revisao, rejeitar, assinar_a1, publicar_assinado
+
+
+def _formatar_resultado_trena(valor, resolucao):
+    """Formata somente a apresentação, respeitando a resolução do instrumento."""
+    if valor in (None, ""):
+        return "-"
+    try:
+        decimal_value = valor if isinstance(valor, Decimal) else Decimal(str(valor))
+        if decimal_value == 0:
+            decimal_value = abs(decimal_value)
+    except (InvalidOperation, TypeError, ValueError):
+        return str(valor)
+    texto = _formatar_decimal_por_resolucao(decimal_value, resolucao, default=3)
+    if texto.startswith("-"):
+        try:
+            if Decimal(texto.replace(",", ".")) == 0:
+                return texto[1:]
+        except (InvalidOperation, TypeError, ValueError):
+            pass
+    return texto
 
 
 class PontosFormSet(BaseInlineFormSet):
@@ -157,7 +178,9 @@ class PontoInline(admin.TabularInline):
             return "; ".join(exc.messages)
         if not resultado:
             return "Leituras ou referência incompletas"
-        return f"{resultado['media']} / {resultado['erro']} / {resultado['correcao']}"
+        calibracao = obj.calibracao
+        formatar = lambda valor: _formatar_resultado_trena(valor, calibracao.resolucao)
+        return f"{formatar(resultado['media'])} / {formatar(resultado['erro'])} / {formatar(resultado['correcao'])}"
 
 
 class LeituraInline(admin.TabularInline):
@@ -420,7 +443,14 @@ class TrenaAdmin(admin.ModelAdmin):
                     orcamento = calcular_orcamento_ponto(ponto, ponto.fator_abrangencia)
                 except (ValidationError, ValueError):
                     pass
-            resultados.append({"ponto": ponto, "resumo": resumo, "orcamento": orcamento})
+            resumo_formatado = None
+            if resumo:
+                resumo_formatado = {
+                    "media": _formatar_resultado_trena(resumo["media"], obj.resolucao),
+                    "erro": _formatar_resultado_trena(resumo["erro"], obj.resolucao),
+                    "correcao": _formatar_resultado_trena(resumo["correcao"], obj.resolucao),
+                }
+            resultados.append({"ponto": ponto, "resumo": resumo, "resumo_formatado": resumo_formatado, "orcamento": orcamento})
         return render(request, "calibracao/trena_previa.html", {
             "calibracao": obj,
             "resultados": resultados,
