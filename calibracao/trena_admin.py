@@ -45,21 +45,19 @@ class PontosFormSet(BaseInlineFormSet):
             ponto = form.instance
             if not ponto.pk or not form.cleaned_data:
                 continue
-            texto = (form.cleaned_data.get("leituras_medidas") or "").strip()
+            leituras = [form.cleaned_data.get(nome) for nome in ("leitura_1", "leitura_2", "leitura_3")]
+            # Compatibilidade com formulários antigos que ainda enviam o campo único.
+            if not any(valor not in (None, "") for valor in leituras):
+                texto = (form.cleaned_data.get("leituras_medidas") or "").strip()
+                leituras = _parse_leituras_texto(texto)
+            else:
+                leituras = [valor for valor in leituras if valor not in (None, "")]
             # Campo vazio não remove leituras já registradas; isso evita perda
             # acidental ao salvar somente a identificação do ponto.
-            if not texto:
+            if not leituras:
                 continue
-            valores = []
-            for item in texto.replace(",", ".").replace(";", " ").split():
-                try:
-                    valor = Decimal(item)
-                except (InvalidOperation, ValueError):
-                    continue
-                if valor.is_finite():
-                    valores.append(valor)
             existentes = list(ponto.leituras.order_by("ordem"))
-            for ordem, valor in enumerate(valores, start=1):
+            for ordem, valor in enumerate(leituras, start=1):
                 if ordem <= len(existentes):
                     leitura = existentes[ordem - 1]
                     if leitura.valor != valor:
@@ -70,12 +68,27 @@ class PontosFormSet(BaseInlineFormSet):
         return objetos
 
 
+def _parse_leituras_texto(texto):
+    """Converte o formato legado (valores separados por espaço/;)."""
+    valores = []
+    for item in (texto or "").replace(",", ".").replace(";", " ").split():
+        try:
+            valor = Decimal(item)
+        except (InvalidOperation, ValueError):
+            continue
+        if valor.is_finite():
+            valores.append(valor)
+    return valores
+
+
 class PontoInlineForm(forms.ModelForm):
+    leitura_1 = forms.CharField(label="Leitura 1", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
+    leitura_2 = forms.CharField(label="Leitura 2", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
+    leitura_3 = forms.CharField(label="Leitura 3", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
     leituras_medidas = forms.CharField(
-        label="Leituras repetidas",
+        label="Leituras repetidas (legado)",
         required=False,
-        help_text="Informe os valores separados por espaço, vírgula ou ponto e vírgula. O campo vazio preserva leituras já salvas.",
-        widget=forms.TextInput(attrs={"size": 28, "placeholder": "ex.: 1,000 1,001 1,000"}),
+        widget=forms.HiddenInput(),
     )
 
     class Meta:
@@ -85,16 +98,37 @@ class PontoInlineForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
-            self.initial["leituras_medidas"] = " ".join(
-                str(valor) for valor in self.instance.leituras.order_by("ordem").values_list("valor", flat=True)
-            )
+            valores = list(self.instance.leituras.order_by("ordem").values_list("valor", flat=True))
+            for indice, valor in enumerate(valores[:3], start=1):
+                self.initial[f"leitura_{indice}"] = format(valor, "f").replace(".", ",")
+            self.initial["leituras_medidas"] = " ".join(str(valor) for valor in valores)
+
+    def _clean_leitura(self, nome):
+        texto = (self.cleaned_data.get(nome) or "").strip()
+        if not texto:
+            return ""
+        try:
+            valor = Decimal(texto.replace(",", "."))
+        except (InvalidOperation, ValueError):
+            raise forms.ValidationError("Informe um número válido, por exemplo: 0,050.")
+        if not valor.is_finite():
+            raise forms.ValidationError("A leitura deve ser um número finito.")
+        return valor
+
+    def clean_leitura_1(self):
+        return self._clean_leitura("leitura_1")
+
+    def clean_leitura_2(self):
+        return self._clean_leitura("leitura_2")
+
+    def clean_leitura_3(self):
+        return self._clean_leitura("leitura_3")
 
     def clean_leituras_medidas(self):
         texto = (self.cleaned_data.get("leituras_medidas") or "").strip()
         if not texto:
             return ""
-        valores = texto.replace(",", ".").replace(";", " ").split()
-        for item in valores:
+        for item in texto.replace(",", ".").replace(";", " ").split():
             try:
                 valor = Decimal(item)
             except (InvalidOperation, ValueError):
@@ -111,7 +145,7 @@ class PontoInline(admin.TabularInline):
     extra = 1
     can_delete = False
     readonly_fields = ("previsao_resultado",)
-    fields = ("ordem", "nominal", "referencia", "fator_abrangencia", "leituras_medidas", "previsao_resultado", "observacoes")
+    fields = ("ordem", "nominal", "referencia", "fator_abrangencia", "leitura_1", "leitura_2", "leitura_3", "leituras_medidas", "previsao_resultado", "observacoes")
 
     @admin.display(description="Prévia (média / erro / correção)")
     def previsao_resultado(self, obj):

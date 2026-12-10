@@ -137,8 +137,9 @@ class TrenaPersistenciaTests(TestCase):
         admin.gerar_pontos_sugeridos(request, CalibracaoTrena.objects.filter(pk=self.calibracao.pk))
         self.assertEqual(self.calibracao.pontos.count(), 5)
 
-    def test_mudanca_de_unidade_e_faixa_com_pontos_rejeitada(self):
+    def test_mudanca_de_unidade_e_faixa_com_pontos_rejeitada_apos_revisao(self):
         TrenaPonto.objects.create(calibracao=self.calibracao, ordem=1, nominal=4)
+        self.calibracao.status = CalibracaoTrena.Status.EM_REVISAO
         self.calibracao.unidade = "cm"
         with self.assertRaises(ValidationError) as ctx:
             self.calibracao.full_clean()
@@ -148,6 +149,18 @@ class TrenaPersistenciaTests(TestCase):
         with self.assertRaises(ValidationError) as ctx:
             self.calibracao.full_clean()
         self.assertIn("faixa_final", ctx.exception.message_dict)
+
+    def test_rascunho_permite_corrigir_unidade_tipo_e_modelo_com_pontos(self):
+        TrenaPonto.objects.create(calibracao=self.calibracao, ordem=1, nominal=4)
+        self.calibracao.unidade = "mm"
+        self.calibracao.tipo = "fita_digital"
+        self.calibracao.modelo_calculo = "indicacao_referencia"
+        self.calibracao.full_clean()
+
+    def test_modelo_pode_ser_definido_no_rascunho_apos_criar_pontos(self):
+        TrenaPonto.objects.create(calibracao=self.calibracao, ordem=1, nominal=1)
+        self.calibracao.modelo_calculo = "indicacao_referencia"
+        self.calibracao.full_clean()
 
     def test_ponto_com_leitura_nao_pode_ser_redefinido(self):
         ponto = TrenaPonto.objects.create(calibracao=self.calibracao, ordem=1, nominal=1, referencia=Decimal("1.001"))

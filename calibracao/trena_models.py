@@ -90,18 +90,23 @@ class CalibracaoTrena(models.Model):
             erros["criterio_origem"] = "Informe a origem documentada do critério antes de aprová-lo."
         if self.pk:
             anterior = type(self).objects.filter(pk=self.pk).values(
-                "unidade", "instrumento_id", "data_calibracao", "tipo", "modelo_calculo"
+                "unidade", "instrumento_id", "data_calibracao", "tipo", "modelo_calculo", "status"
             ).first()
             if anterior:
                 possui_pontos = self.pontos.exists()
                 possui_padroes = self.padroes_utilizados.exists()
-                if possui_pontos and self.unidade != anterior["unidade"]:
+                # Enquanto o registro estiver em rascunho, os pontos podem ser
+                # corrigidos junto com a unidade/tipo/modelo. Depois de enviado
+                # para revisão, esses parâmetros ficam imutáveis para preservar
+                # a rastreabilidade do certificado.
+                parametros_bloqueados = self.status != self.Status.RASCUNHO
+                if possui_pontos and self.unidade != anterior["unidade"] and parametros_bloqueados:
                     erros["unidade"] = "Não altere a unidade após registrar pontos; crie um novo rascunho."
                 if (possui_pontos or possui_padroes) and self.instrumento_id != anterior["instrumento_id"]:
                     erros["instrumento"] = "Não altere o instrumento depois de registrar pontos ou padrões."
-                if possui_pontos and self.tipo != anterior["tipo"]:
+                if possui_pontos and self.tipo != anterior["tipo"] and parametros_bloqueados:
                     erros["tipo"] = "Não altere o tipo depois de registrar pontos; crie um novo rascunho."
-                if possui_pontos and self.modelo_calculo != anterior["modelo_calculo"]:
+                if possui_pontos and self.modelo_calculo != anterior["modelo_calculo"] and parametros_bloqueados:
                     erros["modelo_calculo"] = "Não altere o modelo após registrar pontos; crie um novo rascunho."
                 if possui_padroes and self.data_calibracao != anterior["data_calibracao"]:
                     erros["data_calibracao"] = "Não altere a data depois de registrar padrões; crie um novo rascunho."

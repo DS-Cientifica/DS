@@ -38,6 +38,16 @@ class TrenaAdminHttpTests(TestCase):
         ponto = CalibracaoTrena.objects.get(instrumento=self.instrumento).pontos.get()
         self.assertEqual(list(TrenaLeitura.objects.filter(ponto=ponto).values_list("valor", flat=True)), [Decimal("1.000"), Decimal("1.001"), Decimal("0.999")])
 
+    def test_planilha_do_ponto_salva_tres_campos_com_virgula_decimal(self):
+        from calibracao.trena_models import TrenaLeitura
+        self.client.force_login(self.admin_user)
+        url = "/admin/calibracao/calibracaotrena/add/"
+        data = {"instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01", "tipo": "fita_analogica", "unidade": "m", "capacidade": "5", "faixa_inicial": "0", "faixa_final": "5", "padroes_utilizados-TOTAL_FORMS": "0", "padroes_utilizados-INITIAL_FORMS": "0", "pontos-TOTAL_FORMS": "1", "pontos-INITIAL_FORMS": "0", "pontos-MIN_NUM_FORMS": "0", "pontos-MAX_NUM_FORMS": "1000", "pontos-0-ordem": "1", "pontos-0-nominal": "1", "pontos-0-referencia": "1", "pontos-0-fator_abrangencia": "2", "pontos-0-leitura_1": "1,000", "pontos-0-leitura_2": "1,001", "pontos-0-leitura_3": "0,999", "_save": "Salvar"}
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
+        ponto = CalibracaoTrena.objects.filter(instrumento=self.instrumento).latest("pk").pontos.get()
+        self.assertEqual(list(TrenaLeitura.objects.filter(ponto=ponto).values_list("valor", flat=True)), [Decimal("1.000"), Decimal("1.001"), Decimal("0.999")])
+
     def test_planilha_associa_padrao_com_snapshot(self):
         from datetime import date
         from calibracao.models import Padrao
