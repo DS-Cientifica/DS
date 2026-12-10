@@ -13,7 +13,7 @@ from .models import _formatar_decimal_por_resolucao
 from .services.trena_rascunho import adicionar_pontos_sugeridos, calcular_ponto_indicacao
 from .services.trena_padroes import registrar_padrao
 from .services.trena_pendencias import pendencias_rascunho
-from .services.trena_calculation import calcular_orcamento_ponto
+from .services.trena_calculation import calcular_orcamento_ponto, graus_liberdade_welch_satterthwaite
 from .services.trena_fluxo import aprovar_em_teste, solicitar_revisao, rejeitar, assinar_a1, publicar_assinado
 
 
@@ -35,6 +35,37 @@ def _formatar_resultado_trena(valor, resolucao):
         except (InvalidOperation, TypeError, ValueError):
             pass
     return texto
+
+
+def _formatar_numero_trena(valor, casas=3):
+    """Formata parâmetros estatísticos sem confundi-los com a resolução do instrumento."""
+    if valor in (None, ""):
+        return "—"
+    try:
+        decimal_value = valor if isinstance(valor, Decimal) else Decimal(str(valor))
+        return f"{decimal_value:.{casas}f}".replace(".", ",")
+    except (InvalidOperation, TypeError, ValueError):
+        return str(valor)
+
+
+def _veff_preliminar(ponto):
+    """Retorna Veff somente quando o orçamento permite uma indicação rastreável."""
+    if ponto.graus_liberdade_efetivos not in (None, ""):
+        return ponto.graus_liberdade_efetivos
+    fontes = list(ponto.fontes_incerteza.order_by("pk"))
+    if not fontes:
+        return None
+    if all(f.graus_liberdade in (None, "") for f in fontes):
+        return "∞"
+    if any(c.coeficiente not in (None, 0, Decimal("0")) for c in ponto.correlacoes.all()):
+        return None
+    try:
+        return graus_liberdade_welch_satterthwaite(
+            [f.contribuicao for f in fontes],
+            [f.graus_liberdade for f in fontes],
+        )
+    except (ValidationError, ValueError, InvalidOperation, TypeError):
+        return None
 
 
 class PontosFormSet(BaseInlineFormSet):
@@ -450,12 +481,44 @@ class TrenaAdmin(admin.ModelAdmin):
                     "erro": _formatar_resultado_trena(resumo["erro"], obj.resolucao),
                     "correcao": _formatar_resultado_trena(resumo["correcao"], obj.resolucao),
                 }
-            resultados.append({"ponto": ponto, "resumo": resumo, "resumo_formatado": resumo_formatado, "orcamento": orcamento})
+            veff = _veff_preliminar(ponto)
+            resultados.append({
+                "ponto": ponto,
+                "resumo": resumo,
+                "resumo_formatado": resumo_formatado,
+                "orcamento": orcamento,
+                "nominal_formatado": _formatar_resultado_trena(ponto.nominal, obj.resolucao),
+                "referencia_formatada": _formatar_resultado_trena(ponto.referencia, obj.resolucao),
+                "leituras_formatadas": [
+                    _formatar_resultado_trena(valor, obj.resolucao)
+                    for valor in ponto.leituras.order_by("ordem").values_list("valor", flat=True)
+                ],
+                "incerteza_formatada": _formatar_numero_trena(orcamento["expandida"], 3) if orcamento else "—",
+                "fator_formatado": _formatar_numero_trena(orcamento["fator"], 2) if orcamento else "—",
+                "veff_formatado": _formatar_numero_trena(veff, 2) if isinstance(veff, (Decimal, int, float)) else (veff or "—"),
+            })
+        cliente = obj.instrumento.cliente
+        endereco_cliente = ", ".join(
+            parte for parte in (
+                getattr(cliente, "endereco", ""), getattr(cliente, "numero", ""),
+                getattr(cliente, "bairro", ""), getattr(cliente, "cidade", ""),
+                getattr(cliente, "uf", ""), getattr(cliente, "cep", ""),
+            ) if parte
+        )
+        condicoes = obj.condicoes_ambientais if isinstance(obj.condicoes_ambientais, dict) else {}
         return render(request, "calibracao/trena_previa.html", {
             "calibracao": obj,
             "resultados": resultados,
             "padroes": obj.padroes_utilizados.all(),
             "pendencias": pendencias_rascunho(obj),
+            "cliente": cliente,
+            "endereco_cliente": endereco_cliente or "Não informado",
+            "faixa_indicacao": f"0 a {_formatar_resultado_trena(obj.capacidade, obj.resolucao)} {obj.unidade}",
+            "faixa_utilizacao": f"{_formatar_resultado_trena(obj.faixa_inicial, obj.resolucao)} a {_formatar_resultado_trena(obj.faixa_final, obj.resolucao)} {obj.unidade}",
+            "valor_divisao": f"{_formatar_resultado_trena(obj.resolucao, obj.resolucao)} {obj.unidade}" if obj.resolucao is not None else "Não informado",
+            "local_calibracao": getattr(obj.instrumento, "local_instalacao", "") or "Não informado",
+            "condicoes": condicoes,
+            "criterio_display": obj.get_regra_decisao_display(),
         })
 
     @admin.display(description="Pendências preliminares")
@@ -548,7 +611,9 @@ class TrenaPontoAdmin(admin.ModelAdmin):
             return "; ".join(exc.messages)
         if resultado is None:
             return "Informe referência e leituras completas."
-        return f"Média = {resultado['media']}; erro = {resultado['erro']}; correção = {resultado['correcao']}. Confirme o método e as unidades."
+        resolucao = obj.calibracao.resolucao
+        formatar = lambda valor: _formatar_resultado_trena(valor, resolucao)
+        return f"Média = {formatar(resultado['media'])}; erro = {formatar(resultado['erro'])}; correção = {formatar(resultado['correcao'])}. Confirme o método e as unidades."
 
     @admin.display(description="Prévia da incerteza — revisão técnica pendente")
     def previa_incerteza(self, obj):
@@ -558,7 +623,8 @@ class TrenaPontoAdmin(admin.ModelAdmin):
             resultado = calcular_orcamento_ponto(obj, obj.fator_abrangencia)
         except (ValidationError, ValueError) as exc:
             return f"Orçamento incompleto ou inválido: {exc}"
-        return f"u combinada = {resultado['combinada']}; U = {resultado['expandida']}; k = {resultado['fator']}. Confirme unidades e adequação técnica."
+        veff = _veff_preliminar(obj)
+        return f"u combinada = {_formatar_numero_trena(resultado['combinada'])}; U = {_formatar_numero_trena(resultado['expandida'])}; k = {_formatar_numero_trena(resultado['fator'], 2)}; Veff = {veff or '—'}. Confirme unidades e adequação técnica."
     def has_delete_permission(self, request, obj=None):
         return False
 

@@ -213,3 +213,7 @@ class TrenaAdminHttpTests(TestCase):
         self.assertContains(response, "TRENA-HTTP")
         self.assertContains(response, "1,100")
         self.assertContains(response, "0,100")
+        self.assertContains(response, "Faixa de indicação")
+        self.assertContains(response, "Valor de uma divisão")
+        self.assertContains(response, "Média das indicações")
+        self.assertContains(response, "Veff")
