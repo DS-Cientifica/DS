@@ -403,6 +403,7 @@ class TrenaAdmin(admin.ModelAdmin):
 
     class Media:
         js = ("js/trena_admin_experimental.js",)
+        css = {"all": ("css/trena_admin.css",)}
     list_display = ("instrumento", "data_calibracao", "tipo", "capacidade", "unidade", "status", "certificado_numero")
     list_filter = ("status", "tipo", "unidade")
     autocomplete_fields = ("instrumento", "procedimento")
@@ -410,12 +411,13 @@ class TrenaAdmin(admin.ModelAdmin):
     inlines = (TrenaPadraoInline, PontoInline)
     actions = ("gerar_pontos_sugeridos", "enviar_para_revisao", "aprovar_em_ambiente_de_teste")
     fieldsets = (
-        ("Identificação", {"fields": ("instrumento", "data_calibracao", "tipo", "procedimento", "metodo_descricao", "modelo_calculo", "origem_certificado", "etiqueta_qr_selecionada")}),
-        ("Faixa", {"fields": ("unidade", "capacidade", "faixa_inicial", "faixa_final", "resolucao")}),
-        ("Condições ambientais e de medição", {"fields": TrenaRascunhoForm.AMBIENTAIS}),
-        ("Inspeção do instrumento", {"fields": tuple(TrenaRascunhoForm.ITENS_INSPECAO)}),
-        ("Critério de aceitação", {"fields": ("regra_decisao", "limite_inferior", "limite_superior", "banda_guarda", "criterio_origem", "criterio_revisao", "criterio_aceite_cliente", "regra_decisao_aprovada")}),
-        ("Fluxo e registros", {"fields": ("status", "pendencias", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_numero", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
+        ("Identificação", {"classes": ("trena-section", "trena-identificacao"), "fields": ("instrumento", "data_calibracao", "tipo", "procedimento", "metodo_descricao", "modelo_calculo", "origem_certificado", "etiqueta_qr_selecionada")}),
+        ("Faixa", {"classes": ("trena-section", "trena-faixa"), "fields": ("unidade", "capacidade", "faixa_inicial", "faixa_final", "resolucao")}),
+        ("Condições ambientais e de medição", {"classes": ("trena-section", "trena-condicoes"), "fields": TrenaRascunhoForm.AMBIENTAIS}),
+        ("Inspeção do instrumento", {"classes": ("trena-section", "trena-inspecao"), "fields": tuple(TrenaRascunhoForm.ITENS_INSPECAO)}),
+        ("Verificação e ajuste prévio", {"classes": ("trena-section", "trena-ajuste"), "description": "Registre o que foi efetivamente observado antes e depois do ajuste. O sistema não preenche esta informação automaticamente.", "fields": TrenaRascunhoForm.AJUSTE}),
+        ("Critério de aceitação", {"classes": ("trena-section", "trena-criterio"), "fields": ("regra_decisao", "limite_inferior", "limite_superior", "banda_guarda", "criterio_origem", "criterio_revisao", "criterio_aceite_cliente", "regra_decisao_aprovada")}),
+        ("Fluxo e registros", {"classes": ("trena-section", "trena-fluxo"), "fields": ("status", "pendencias", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_numero", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
     )
 
     def get_urls(self):

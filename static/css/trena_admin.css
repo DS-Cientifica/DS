@@ -1,0 +1,48 @@
+/* Organização visual da tela de edição de calibração de trenas. */
+#content-main form fieldset.trena-section {
+  margin: 0 0 18px;
+  border: 1px solid #d7e1ec;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(26, 61, 95, .06);
+}
+
+#content-main form fieldset.trena-section h2 {
+  padding: 12px 16px;
+  background: #edf4fa;
+  color: #173b63;
+  font-size: 14px;
+  letter-spacing: .02em;
+}
+
+#content-main form fieldset.trena-ajuste {
+  border-color: #b9d5ee;
+}
+
+#content-main form fieldset.trena-ajuste h2 {
+  background: #e2f0fb;
+}
+
+#content-main form fieldset.trena-section > .description {
+  margin: 0;
+  padding: 10px 16px;
+  color: #526b82;
+  background: #f8fbfd;
+  border-bottom: 1px solid #d7e1ec;
+}
+
+#content-main form fieldset.trena-ajuste .form-row {
+  min-height: 48px;
+}
+
+#content-main form .inline-group {
+  margin: 0 0 18px;
+  border-radius: 10px;
+  overflow-x: auto;
+  box-shadow: 0 2px 8px rgba(26, 61, 95, .06);
+}
+
+#content-main form .inline-group h2 {
+  background: #edf4fa;
+  color: #173b63;
+}

@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from decimal import Decimal
+from datetime import date
 from django.test import TestCase, override_settings
 from clientes.models import Cliente
 from calibracao.models import Instrumento
@@ -207,6 +208,22 @@ class TrenaAdminHttpTests(TestCase):
         calibracao.refresh_from_db()
         self.assertEqual(calibracao.inspecao["ajuste_previo"], "nao")
         self.assertEqual(calibracao.inspecao["resultado_ajuste_antes"], "Dentro da inspeção inicial")
+
+    def test_formulario_exibe_secao_de_ajuste_previo(self):
+        self.client.force_login(self.admin_user)
+        calibracao = CalibracaoTrena.objects.create(
+            instrumento=self.instrumento,
+            data_calibracao=date(2026, 1, 2),
+            tipo="fita_analogica",
+            unidade="m",
+            capacidade=5,
+            faixa_inicial=0,
+            faixa_final=5,
+        )
+        response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Verificação e ajuste prévio")
+        self.assertContains(response, "Ajuste prévio realizado")
 
     def test_inspecao_estruturada_preserva_outros_registros(self):
         from datetime import date
