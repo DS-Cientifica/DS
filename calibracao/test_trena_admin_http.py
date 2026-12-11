@@ -179,6 +179,35 @@ class TrenaAdminHttpTests(TestCase):
         calibracao.refresh_from_db()
         self.assertEqual(calibracao.condicoes_ambientais["umidade_inicial"], "45.00")
 
+    def test_ajuste_previo_e_resultados_ficam_registrados_na_inspecao(self):
+        from datetime import date
+        self.client.force_login(self.admin_user)
+        calibracao = CalibracaoTrena.objects.create(
+            instrumento=self.instrumento,
+            data_calibracao=date(2026, 1, 1),
+            tipo="fita_analogica",
+            unidade="m",
+            capacidade=5,
+            faixa_inicial=0,
+            faixa_final=5,
+        )
+        url = f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/"
+        data = {
+            "instrumento": str(self.instrumento.pk), "data_calibracao": "01/01/2026",
+            "tipo": "fita_analogica", "unidade": "m", "capacidade": "5",
+            "faixa_inicial": "0", "faixa_final": "5", "ajuste_previo": "nao",
+            "ajuste_descricao": "Sem ajuste; instrumento recebido para calibração.",
+            "resultado_ajuste_antes": "Dentro da inspeção inicial",
+            "resultado_ajuste_depois": "Não aplicável", "padroes_utilizados-TOTAL_FORMS": "0",
+            "padroes_utilizados-INITIAL_FORMS": "0", "pontos-TOTAL_FORMS": "0",
+            "pontos-INITIAL_FORMS": "0", "_save": "Salvar",
+        }
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
+        calibracao.refresh_from_db()
+        self.assertEqual(calibracao.inspecao["ajuste_previo"], "nao")
+        self.assertEqual(calibracao.inspecao["resultado_ajuste_antes"], "Dentro da inspeção inicial")
+
     def test_inspecao_estruturada_preserva_outros_registros(self):
         from datetime import date
         self.client.force_login(self.admin_user)
@@ -217,3 +246,5 @@ class TrenaAdminHttpTests(TestCase):
         self.assertContains(response, "Valor de uma divisão")
         self.assertContains(response, "Média das indicações")
         self.assertContains(response, "Veff")
+        self.assertContains(response, "Verificação e ajuste prévio")
+        self.assertContains(response, "Padrões utilizados e rastreabilidade")

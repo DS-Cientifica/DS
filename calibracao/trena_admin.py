@@ -259,8 +259,18 @@ class TrenaRascunhoForm(forms.ModelForm):
     apoio_fita = forms.CharField(label="Condições de apoio da fita", required=False, widget=forms.Textarea(attrs={"rows": 2}))
     alinhamento = forms.CharField(label="Condições de alinhamento", required=False, widget=forms.Textarea(attrs={"rows": 2}))
     iluminacao_alvo = forms.CharField(label="Iluminação e condições do alvo", required=False, widget=forms.Textarea(attrs={"rows": 2}))
+    ajuste_previo = forms.ChoiceField(
+        label="Ajuste prévio realizado",
+        choices=(("", "Não informado"), ("sim", "Sim"), ("nao", "Não")),
+        required=False,
+        help_text="Registre a condição real antes da calibração; não marque automaticamente.",
+    )
+    ajuste_descricao = forms.CharField(label="Descrição do ajuste prévio", required=False, widget=forms.Textarea(attrs={"rows": 2}))
+    resultado_ajuste_antes = forms.CharField(label="Resultado antes do ajuste", required=False)
+    resultado_ajuste_depois = forms.CharField(label="Resultado depois do ajuste", required=False)
 
     AMBIENTAIS = ("temperatura_inicial", "temperatura_final", "temperatura_referencia", "temperatura_instrumento", "temperatura_padrao", "umidade_inicial", "umidade_final", "forca_tracao", "apoio_fita", "alinhamento", "iluminacao_alvo")
+    AJUSTE = ("ajuste_previo", "ajuste_descricao", "resultado_ajuste_antes", "resultado_ajuste_depois")
 
     OPCOES_INSPECAO = (("", "Não avaliado"), ("adequado", "Adequado"), ("inadequado", "Inadequado"), ("nao_aplicavel", "Não aplicável"))
     ITENS_INSPECAO = {
@@ -304,6 +314,9 @@ class TrenaRascunhoForm(forms.ModelForm):
         for nome in self.ITENS_INSPECAO:
             if nome in inspecao:
                 self.initial.setdefault(nome, inspecao[nome])
+        for nome in self.AJUSTE:
+            if nome in inspecao:
+                self.initial.setdefault(nome, inspecao[nome])
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -324,6 +337,14 @@ class TrenaRascunhoForm(forms.ModelForm):
             valor = self.cleaned_data.get(nome)
             if valor:
                 inspecao[nome] = valor
+            else:
+                inspecao.pop(nome, None)
+        for nome in self.AJUSTE:
+            if nome not in self.data:
+                continue
+            valor = self.cleaned_data.get(nome)
+            if valor not in (None, ""):
+                inspecao[nome] = str(valor)
             else:
                 inspecao.pop(nome, None)
         instance.inspecao = inspecao
@@ -506,6 +527,7 @@ class TrenaAdmin(admin.ModelAdmin):
             ) if parte
         )
         condicoes = obj.condicoes_ambientais if isinstance(obj.condicoes_ambientais, dict) else {}
+        inspecao = obj.inspecao if isinstance(obj.inspecao, dict) else {}
         return render(request, "calibracao/trena_previa.html", {
             "calibracao": obj,
             "resultados": resultados,
@@ -519,6 +541,12 @@ class TrenaAdmin(admin.ModelAdmin):
             "local_calibracao": getattr(obj.instrumento, "local_instalacao", "") or "Não informado",
             "condicoes": condicoes,
             "criterio_display": obj.get_regra_decisao_display(),
+            "procedimento_codigo": getattr(obj.procedimento, "codigo", "") or "Não informado",
+            "procedimento_revisao": getattr(obj.procedimento, "revisao", "") or "Não informada",
+            "ajuste_previo": inspecao.get("ajuste_previo") or "Não informado",
+            "ajuste_descricao": inspecao.get("ajuste_descricao") or "Não informado",
+            "resultado_ajuste_antes": inspecao.get("resultado_ajuste_antes") or "Não informado",
+            "resultado_ajuste_depois": inspecao.get("resultado_ajuste_depois") or "Não informado",
         })
 
     @admin.display(description="Pendências preliminares")
