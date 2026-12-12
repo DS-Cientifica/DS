@@ -186,6 +186,20 @@ class TrenaPersistenciaTests(TestCase):
         self.assertTrue(any("leituras" in item.lower() for item in itens))
         self.assertTrue(any("abrangência" in item.lower() for item in itens))
 
+    def test_pendencias_exigem_tres_leituras_repetidas(self):
+        from calibracao.services.trena_pendencias import pendencias_rascunho
+        ponto = TrenaPonto.objects.create(
+            calibracao=self.calibracao,
+            ordem=1,
+            nominal=Decimal("1"),
+            referencia=Decimal("1"),
+            fator_abrangencia=Decimal("2"),
+        )
+        TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor=Decimal("1"))
+        TrenaLeitura.objects.create(ponto=ponto, ordem=2, valor=Decimal("1"))
+        itens = pendencias_rascunho(self.calibracao)
+        self.assertTrue(any("três leituras" in item for item in itens))
+
     def test_padrao_registrado_exige_revisao_de_rastreabilidade(self):
         from calibracao.services.trena_padroes import registrar_padrao
         from calibracao.services.trena_pendencias import pendencias_rascunho

@@ -27,6 +27,7 @@ class TrenaFluxoTests(TestCase):
         ponto = TrenaPonto.objects.create(calibracao=calibracao, ordem=1, nominal=1, referencia=Decimal("1.000"), fator_abrangencia=Decimal("2"))
         TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor=Decimal("1.001"))
         TrenaLeitura.objects.create(ponto=ponto, ordem=2, valor=Decimal("1.002"))
+        TrenaLeitura.objects.create(ponto=ponto, ordem=3, valor=Decimal("1.003"))
         a = TrenaIncertezaFonte.objects.create(ponto=ponto, fonte="repetitividade", tipo="A", unidade_entrada="m", distribuicao="normal", valor_entrada=Decimal("0.001"), divisor=1, sensibilidade=1, graus_liberdade=10, justificativa="Série de leituras")
         b = TrenaIncertezaFonte.objects.create(ponto=ponto, fonte="padrão", tipo="B", unidade_entrada="m", distribuicao="normal", valor_entrada=Decimal("0.001"), divisor=1, sensibilidade=1, justificativa="Certificado do padrão")
         TrenaCorrelacao.objects.create(ponto=ponto, fonte_a=a, fonte_b=b, coeficiente=0, justificativa="Fontes independentes")

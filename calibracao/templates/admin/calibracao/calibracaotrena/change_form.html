@@ -7,3 +7,12 @@
   {% if change and original and original.status == 'aprovada' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_assinar' original.pk %}">Assinar com A1</a></li>{% endif %}
   {% if change and original and original.status == 'aprovada' %}<li><form method="post" action="{% url 'admin:calibracao_calibracaotrena_publicar' original.pk %}" style="display:inline">{% csrf_token %}<button type="submit" class="button">Publicar certificado</button></form></li>{% endif %}
 {% endblock %}
+
+{% block after_field_sets %}
+  <nav class="turbidez-tabs" aria-label="Seções da calibração de trenas">
+    <button type="button" class="turbidez-tab is-active" data-tab-target="planilha">Planilha</button>
+    <button type="button" class="turbidez-tab" data-tab-target="padroes">Padrões</button>
+    <button type="button" class="turbidez-tab" data-tab-target="calibracao">Calibração</button>
+    <button type="button" class="turbidez-tab" data-tab-target="certificado">Certificado</button>
+  </nav>
+{% endblock %}

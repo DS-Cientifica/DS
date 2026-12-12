@@ -32,6 +32,8 @@ def pendencias_rascunho(calibracao):
             pendencias.append(f"{nome}: informe a referência.")
         if not leituras or any(valor is None for valor in leituras):
             pendencias.append(f"{nome}: registre as leituras completas.")
+        elif len(leituras) < 3:
+            pendencias.append(f"{nome}: registre no mínimo três leituras repetidas.")
         if ponto.fator_abrangencia is None:
             pendencias.append(f"{nome}: informe o fator de abrangência justificado.")
         else:

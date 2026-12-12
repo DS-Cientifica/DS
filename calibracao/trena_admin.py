@@ -402,7 +402,7 @@ class TrenaAdmin(admin.ModelAdmin):
     change_form_template = "admin/calibracao/calibracaotrena/change_form.html"
 
     class Media:
-        js = ("js/trena_admin_experimental.js",)
+        js = ("js/trena_admin_experimental.js", "js/calibracao_trena.js")
         css = {"all": ("css/trena_admin.css",)}
     list_display = ("instrumento", "data_calibracao", "tipo", "capacidade", "unidade", "status", "certificado_numero")
     list_filter = ("status", "tipo", "unidade")

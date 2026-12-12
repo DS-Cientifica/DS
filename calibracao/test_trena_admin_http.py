@@ -225,6 +225,24 @@ class TrenaAdminHttpTests(TestCase):
         self.assertContains(response, "Verificação e ajuste prévio")
         self.assertContains(response, "Ajuste prévio realizado")
 
+    def test_formulario_usa_abas_padronizadas_de_calibracao(self):
+        self.client.force_login(self.admin_user)
+        calibracao = CalibracaoTrena.objects.create(
+            instrumento=self.instrumento,
+            data_calibracao=date(2026, 1, 2),
+            tipo="fita_analogica",
+            unidade="m",
+            capacidade=5,
+            faixa_inicial=0,
+            faixa_final=5,
+        )
+        response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-tab-target="planilha"')
+        self.assertContains(response, 'data-tab-target="padroes"')
+        self.assertContains(response, 'data-tab-target="calibracao"')
+        self.assertContains(response, 'data-tab-target="certificado"')
+
     def test_inspecao_estruturada_preserva_outros_registros(self):
         from datetime import date
         self.client.force_login(self.admin_user)
