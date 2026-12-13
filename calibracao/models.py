@@ -934,8 +934,43 @@ class Padrao(models.Model):
 # =========================
 # PERIODICIDADE
 # =========================
-class Periodicidade(models.Model):
-
+class PadraoFaixaIncerteza(models.Model):
+    """Faixa de U expandida declarada no certificado de um padrão."""
+
+    padrao = models.ForeignKey(Padrao, on_delete=models.CASCADE, related_name="faixas_incerteza")
+    faixa_inicial = models.DecimalField(max_digits=20, decimal_places=9)
+    faixa_final = models.DecimalField(max_digits=20, decimal_places=9)
+    incerteza_expandida = models.DecimalField(max_digits=20, decimal_places=12)
+    fator_k = models.DecimalField(max_digits=12, decimal_places=6)
+    unidade = models.CharField(max_length=30)
+
+    class Meta:
+        ordering = ("faixa_inicial", "faixa_final", "pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("padrao", "faixa_inicial", "faixa_final"),
+                name="padrao_faixa_incerteza_unica",
+            )
+        ]
+        verbose_name = "Faixa de incerteza do padrão"
+        verbose_name_plural = "Faixas de incerteza do padrão"
+
+    def clean(self):
+        super().clean()
+        erros = {}
+        if self.faixa_inicial is not None and self.faixa_final is not None and self.faixa_final < self.faixa_inicial:
+            erros["faixa_final"] = "A faixa final não pode ser menor que a inicial."
+        if self.incerteza_expandida is not None and self.incerteza_expandida < 0:
+            erros["incerteza_expandida"] = "A incerteza expandida não pode ser negativa."
+        if self.fator_k is not None and self.fator_k <= 0:
+            erros["fator_k"] = "O fator k deve ser positivo."
+        if not (self.unidade or "").strip():
+            erros["unidade"] = "Informe a unidade da faixa."
+        if erros:
+            raise ValidationError(erros)
+
+
+class Periodicidade(models.Model):
     TIPO_CHOICES = (
         ("calibracao", "Calibração"),
         ("manutencao", "Manutenção"),

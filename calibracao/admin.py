@@ -24,6 +24,7 @@ from .models import (
     InstrumentoTecnico,
     OrdemServico,
     Padrao,
+    PadraoFaixaIncerteza,
     Periodicidade,
     Calibracao,
     CalibracaoAnexo,
@@ -3160,6 +3161,12 @@ class OrdemServicoAdmin(admin.ModelAdmin):
 # PADRÃO
 # =========================
 
+class PadraoFaixaIncertezaInline(admin.TabularInline):
+    model = PadraoFaixaIncerteza
+    extra = 0
+    fields = ("faixa_inicial", "faixa_final", "incerteza_expandida", "fator_k", "unidade")
+
+
 @admin.register(Padrao)
 class PadraoAdmin(admin.ModelAdmin):
 
@@ -3190,6 +3197,7 @@ class PadraoAdmin(admin.ModelAdmin):
 
     ordering = ("codigo",)
     list_per_page = 50
+    inlines = (PadraoFaixaIncertezaInline,)
 
     fieldsets = (
         ("Identificação", {

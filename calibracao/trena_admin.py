@@ -7,11 +7,11 @@ from django.shortcuts import get_object_or_404, render, redirect
 from django.http import FileResponse
 from django.urls import path, reverse
 from django.forms.models import BaseInlineFormSet
-from django.utils.html import format_html_join
+from django.utils.html import format_html, format_html_join
 from .trena_models import CalibracaoTrena, TrenaPonto, TrenaLeitura, TrenaPadrao, TrenaIncertezaFonte, TrenaCorrelacao
 from .models import _formatar_decimal_por_resolucao
 from .services.trena_rascunho import adicionar_pontos_sugeridos, calcular_ponto_indicacao
-from .services.trena_padroes import registrar_padrao
+from .services.trena_padroes import registrar_padrao, sincronizar_fonte_padrao, selecionar_incerteza_padrao
 from .services.trena_pendencias import pendencias_rascunho
 from .services.trena_calculation import calcular_orcamento_ponto, graus_liberdade_welch_satterthwaite
 from .services.trena_fluxo import aprovar_em_teste, solicitar_revisao, rejeitar, assinar_a1, publicar_assinado
@@ -107,6 +107,13 @@ class PontosFormSet(BaseInlineFormSet):
             # Campo vazio não remove leituras já registradas; isso evita perda
             # acidental ao salvar somente a identificação do ponto.
             if not leituras:
+                selecao = selecionar_incerteza_padrao(ponto)
+                if selecao:
+                    ponto.incerteza_padrao_expandida = selecao["incerteza"]
+                    ponto.fator_k_padrao = selecao["fator_k"]
+                    ponto.criterio_incerteza_padrao = selecao["criterio"]
+                    ponto.save(update_fields=("incerteza_padrao_expandida", "fator_k_padrao", "criterio_incerteza_padrao"))
+                sincronizar_fonte_padrao(ponto)
                 continue
             existentes = list(ponto.leituras.order_by("ordem"))
             for ordem, valor in enumerate(leituras, start=1):
@@ -117,6 +124,13 @@ class PontosFormSet(BaseInlineFormSet):
                         leitura.save(update_fields=("valor",))
                 else:
                     TrenaLeitura.objects.create(ponto=ponto, ordem=ordem, valor=valor)
+            selecao = selecionar_incerteza_padrao(ponto)
+            if selecao:
+                ponto.incerteza_padrao_expandida = selecao["incerteza"]
+                ponto.fator_k_padrao = selecao["fator_k"]
+                ponto.criterio_incerteza_padrao = selecao["criterio"]
+                ponto.save(update_fields=("incerteza_padrao_expandida", "fator_k_padrao", "criterio_incerteza_padrao"))
+            sincronizar_fonte_padrao(ponto)
         return objetos
 
 
@@ -137,6 +151,9 @@ class PontoInlineForm(forms.ModelForm):
     leitura_1 = forms.CharField(label="Leitura 1", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
     leitura_2 = forms.CharField(label="Leitura 2", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
     leitura_3 = forms.CharField(label="Leitura 3", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
+    correcao_padrao = forms.CharField(label="Correção do padrão", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
+    incerteza_padrao_expandida = forms.CharField(label="U expandida do padrão", required=False, widget=forms.TextInput(attrs={"size": 10, "placeholder": "0,000"}))
+    fator_k_padrao = forms.CharField(label="k do padrão", required=False, widget=forms.TextInput(attrs={"size": 8, "placeholder": "2,000"}))
     leituras_medidas = forms.CharField(
         label="Leituras repetidas (legado)",
         required=False,
@@ -145,7 +162,7 @@ class PontoInlineForm(forms.ModelForm):
 
     class Meta:
         model = TrenaPonto
-        fields = ("ordem", "nominal", "referencia", "fator_abrangencia", "observacoes")
+        fields = ("ordem", "nominal", "referencia", "correcao_padrao", "incerteza_padrao_expandida", "fator_k_padrao", "fator_abrangencia", "observacoes")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -169,6 +186,30 @@ class PontoInlineForm(forms.ModelForm):
 
     def clean_leitura_1(self):
         return self._clean_leitura("leitura_1")
+
+    def _clean_decimal_optional(self, nome, label):
+        texto = (self.cleaned_data.get(nome) or "").strip()
+        if not texto:
+            return None
+        try:
+            valor = Decimal(texto.replace(",", "."))
+        except (InvalidOperation, ValueError):
+            raise forms.ValidationError(f"{label}: informe um número válido.")
+        if not valor.is_finite():
+            raise forms.ValidationError(f"{label}: informe um número finito.")
+        return valor
+
+    def clean_correcao_padrao(self):
+        return self._clean_decimal_optional("correcao_padrao", "Correção do padrão")
+
+    def clean_incerteza_padrao_expandida(self):
+        return self._clean_decimal_optional("incerteza_padrao_expandida", "U expandida do padrão")
+
+    def clean_fator_k_padrao(self):
+        valor = self._clean_decimal_optional("fator_k_padrao", "k do padrão")
+        if valor is not None and valor <= 0:
+            raise forms.ValidationError("k do padrão deve ser positivo.")
+        return valor
 
     def clean_leitura_2(self):
         return self._clean_leitura("leitura_2")
@@ -196,22 +237,37 @@ class PontoInline(admin.TabularInline):
     formset = PontosFormSet
     extra = 1
     can_delete = False
-    readonly_fields = ("previsao_resultado",)
-    fields = ("ordem", "nominal", "referencia", "fator_abrangencia", "leitura_1", "leitura_2", "leitura_3", "leituras_medidas", "previsao_resultado", "observacoes")
+    readonly_fields = ("referencia_corrigida_calculada", "media_calculada", "erro_calculado", "correcao_calculada")
+    fields = ("ordem", "nominal", "referencia", "correcao_padrao", "incerteza_padrao_expandida", "fator_k_padrao", "fator_abrangencia", "leitura_1", "leitura_2", "leitura_3", "leituras_medidas", "referencia_corrigida_calculada", "media_calculada", "erro_calculado", "correcao_calculada", "observacoes")
 
-    @admin.display(description="Prévia (média / erro / correção)")
-    def previsao_resultado(self, obj):
+    def _valor_calculado(self, obj, chave):
         if not obj or not obj.pk:
-            return "Após salvar o ponto"
+            return "—"
         try:
             resultado = calcular_ponto_indicacao(obj)
         except ValidationError as exc:
             return "; ".join(exc.messages)
         if not resultado:
-            return "Leituras ou referência incompletas"
+            return "—"
         calibracao = obj.calibracao
         formatar = lambda valor: _formatar_resultado_trena(valor, calibracao.resolucao)
-        return f"{formatar(resultado['media'])} / {formatar(resultado['erro'])} / {formatar(resultado['correcao'])}"
+        return format_html('<span class="trena-calculo-readonly">{}</span>', formatar(resultado[chave]))
+
+    @admin.display(description="Média calculada")
+    def media_calculada(self, obj):
+        return self._valor_calculado(obj, "media")
+
+    @admin.display(description="Referência corrigida")
+    def referencia_corrigida_calculada(self, obj):
+        return self._valor_calculado(obj, "referencia_corrigida")
+
+    @admin.display(description="Erro calculado")
+    def erro_calculado(self, obj):
+        return self._valor_calculado(obj, "erro")
+
+    @admin.display(description="Correção calculada")
+    def correcao_calculada(self, obj):
+        return self._valor_calculado(obj, "correcao")
 
 
 class LeituraInline(admin.TabularInline):
@@ -392,9 +448,42 @@ class TrenaPadraoInline(admin.TabularInline):
     model = TrenaPadrao
     extra = 1
     can_delete = False
-    fields = ("padrao", "funcao", "identificacao_historica")
-    readonly_fields = ("identificacao_historica",)
+    fields = ("padrao", "funcao", "identificacao_historica_formatada")
+    readonly_fields = ("identificacao_historica_formatada",)
     autocomplete_fields = ("padrao",)
+
+    HISTORICO_LABELS = {
+        "codigo": "Código",
+        "descricao": "Descrição",
+        "unidade": "Unidade",
+        "resolucao": "Resolução",
+        "incerteza": "Incerteza",
+        "fator_k": "Fator k",
+        "vencimento": "Validade",
+        "data_calibracao": "Data da calibração",
+        "graus_liberdade": "Graus de liberdade",
+        "validacao_tecnica": "Validação técnica",
+        "numero_certificado": "Nº do certificado",
+        "laboratorio_emitente": "Laboratório emitente",
+        "certificado_arquivo": "Arquivo do certificado",
+    }
+
+    @admin.display(description="Identificação histórica")
+    def identificacao_historica_formatada(self, obj):
+        historico = obj.identificacao_historica if obj and isinstance(obj.identificacao_historica, dict) else {}
+        if not historico:
+            return format_html('<span class="trena-historico-vazio">{}</span>', "Não informado")
+        itens = []
+        for chave, valor in historico.items():
+            rotulo = self.HISTORICO_LABELS.get(chave, chave.replace("_", " ").capitalize())
+            exibicao = "Não informado" if valor in (None, "") else str(valor)
+            itens.append((rotulo, exibicao))
+        conteudo = format_html_join(
+            "",
+            '<div class="trena-historico-item"><span class="trena-historico-label">{}</span><span class="trena-historico-value">{}</span></div>',
+            itens,
+        )
+        return format_html('<div class="trena-historico-card">{}</div>', conteudo)
 
 
 class TrenaAdmin(admin.ModelAdmin):

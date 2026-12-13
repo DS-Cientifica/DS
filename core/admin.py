@@ -47,6 +47,11 @@ _CALIBRACAO_FAMILY_LABELS = {
 
 _CALIBRACAO_SUPPORT_LABEL = "Cadastros metrológicos e apoio"
 
+# Pontos e padrões da trena são componentes do formulário de calibração. Eles
+# continuam registrados no admin para permitir os inlines e preservar os
+# vínculos/rastreabilidade, mas não precisam aparecer como atalhos separados.
+_TRENA_MODELOS_EMBUTIDOS = {"TrenaPonto", "TrenaPadrao"}
+
 
 def _agrupar_modelos_metrologicos(app_list):
     """Mantem juntas as telas que fazem parte da mesma familia metrologica."""
@@ -116,6 +121,7 @@ def _separar_calibracoes_da_gestao(app_list):
             model
             for model in app.get("models", [])
             if model.get("object_name") in family_names
+            and model.get("object_name") not in _TRENA_MODELOS_EMBUTIDOS
         ]
         support_models = [
             model

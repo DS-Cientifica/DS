@@ -46,3 +46,56 @@
   background: #edf4fa;
   color: #173b63;
 }
+
+/* Resultados calculados: caixas separadas, somente leitura. */
+#content-main form .trena-calculo-readonly {
+  display: inline-block;
+  min-width: 92px;
+  padding: 8px 10px;
+  border: 1px solid #c8d8e8;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #173b63;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  box-sizing: border-box;
+}
+
+#content-main form .trena-historico-card {
+  min-width: 320px;
+  max-width: 720px;
+  padding: 8px 10px;
+  border: 1px solid #c8d8e8;
+  border-radius: 6px;
+  background: #f8fbfd;
+  color: #173b63;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+#content-main form .trena-historico-item {
+  display: grid;
+  grid-template-columns: minmax(130px, 185px) minmax(150px, 1fr);
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid #e3ebf2;
+}
+
+#content-main form .trena-historico-item:last-child {
+  border-bottom: 0;
+}
+
+#content-main form .trena-historico-label {
+  color: #526b82;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+#content-main form .trena-historico-value {
+  overflow-wrap: anywhere;
+}
+
+#content-main form .trena-historico-vazio {
+  color: #6b7d90;
+}

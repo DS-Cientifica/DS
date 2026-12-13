@@ -90,6 +90,36 @@ class OrdenacaoAdminTests(TestCase):
             ["Instrumento", "Padrao"],
         )
 
+    def test_componentes_da_trena_ficam_embutidos_na_calibracao(self):
+        app_list = [
+            {
+                "app_label": "calibracao",
+                "name": "Gestão Metrológica",
+                "app_url": "/admin/calibracao/",
+                "models": [
+                    {"object_name": "CalibracaoTrena"},
+                    {"object_name": "TrenaPonto"},
+                    {"object_name": "TrenaPadrao"},
+                    {"object_name": "Instrumento", "group_label": None},
+                ],
+            }
+        ]
+
+        result = _separar_calibracoes_da_gestao(app_list)
+
+        self.assertEqual(
+            [model["object_name"] for model in result[0]["models"]],
+            ["CalibracaoTrena"],
+        )
+        self.assertNotIn(
+            "TrenaPonto",
+            [model["object_name"] for model in result[0]["models"]],
+        )
+        self.assertNotIn(
+            "TrenaPadrao",
+            [model["object_name"] for model in result[0]["models"]],
+        )
+
     def test_pagina_exclusiva_de_calibracoes_e_acessivel(self):
         user = User.objects.create_superuser(
             "admin_calibracoes", "calibracoes@example.com", "senha-segura"

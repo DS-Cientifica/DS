@@ -27,15 +27,17 @@ def converter(valor, origem, destino):
     return None if valor is None else valor * FATORES_METROS[origem] / FATORES_METROS[destino]
 
 
-def resumo_indicacao(referencia, leituras):
-    """Erro = indicação média - referência; somente para comparação aplicável."""
+def resumo_indicacao(referencia, leituras, correcao_referencia=None):
+    """Calcula média, erro e correção usando a referência corrigida do padrão."""
     ref = numero(referencia)
+    correcao = numero(correcao_referencia) or Decimal(0)
     valores = [numero(item) for item in leituras]
     if ref is None or not valores or any(item is None for item in valores):
         return None
+    referencia_corrigida = ref + correcao
     n = Decimal(len(valores))
     media = sum(valores, Decimal(0)) / n
-    erro = media - ref
+    erro = media - referencia_corrigida
     desvio = None
     incerteza_media = None
     if len(valores) >= 2:
@@ -44,6 +46,8 @@ def resumo_indicacao(referencia, leituras):
             desvio = (sum((v - media) ** 2 for v in valores) / (n - 1)).sqrt()
             incerteza_media = desvio / n.sqrt()
     return {"media": media, "erro": erro, "correcao": -erro,
+            "referencia_corrigida": referencia_corrigida,
+            "correcao_padrao": correcao,
             "desvio_padrao": desvio, "incerteza_media": incerteza_media,
             "repeticoes": len(valores)}
 

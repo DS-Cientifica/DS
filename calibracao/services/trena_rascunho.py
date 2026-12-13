@@ -46,7 +46,7 @@ def calcular_ponto_indicacao(ponto):
         raise ValidationError("Selecione o modelo de cálculo antes de calcular.")
     leituras = list(ponto.leituras.order_by("ordem").values_list("valor", flat=True))
     if modelo == "indicacao_referencia":
-        return resumo_indicacao(ponto.referencia, leituras)
+        return resumo_indicacao(ponto.referencia, leituras, ponto.correcao_padrao)
     tipos = {"fita_analogica_v1": "fita_analogica", "fita_digital_v1": "fita_digital", "laser_v1": "laser"}
     tipo = tipos.get(modelo)
     if not tipo:
@@ -56,7 +56,7 @@ def calcular_ponto_indicacao(ponto):
         tipo,
         ponto.referencia,
         leituras,
-        correcao_padrao=ambiente.get("correcao_padrao"),
+        correcao_padrao=(ponto.correcao_padrao if ponto.correcao_padrao is not None else ambiente.get("correcao_padrao")),
         referencia_ja_corrigida=ambiente.get("referencia_ja_corrigida", False),
         temperatura=ambiente.get("temperatura_instrumento"),
         temperatura_referencia=ambiente.get("temperatura_referencia"),

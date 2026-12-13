@@ -20,6 +20,12 @@ class CalculosTrenaTests(SimpleTestCase):
         self.assertEqual(resumo_indicacao("10", ["9"])["erro"], Decimal("-1"))
         self.assertIsNone(resumo_indicacao("10", ["9"])["desvio_padrao"])
 
+    def test_erro_usa_referencia_corrigida_pelo_padrao(self):
+        r = resumo_indicacao("1,000", ["1,000", "1,000", "1,000"], "0,002")
+        self.assertEqual(r["referencia_corrigida"], Decimal("1.002"))
+        self.assertEqual(r["erro"], Decimal("-0.002"))
+        self.assertEqual(r["correcao"], Decimal("0.002"))
+
     def test_valores_invalidos(self):
         with self.assertRaises(ValueError):
             converter("NaN", "m", "mm")

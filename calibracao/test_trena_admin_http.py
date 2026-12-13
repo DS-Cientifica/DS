@@ -62,6 +62,131 @@ class TrenaAdminHttpTests(TestCase):
         registro = TrenaPadrao.objects.get(padrao=padrao)
         self.assertEqual(registro.identificacao_historica["numero_certificado"], "CERT-INLINE")
 
+    def test_planilha_cria_fonte_tipo_b_do_padrao_com_u_e_k(self):
+        from calibracao.models import Padrao
+        from calibracao.trena_models import TrenaIncertezaFonte
+
+        self.client.force_login(self.admin_user)
+        padrao = Padrao.objects.create(
+            codigo="DSP-U-K",
+            descricao="Padrão com incerteza",
+            numero_certificado="CERT-U-K",
+            data_calibracao=date(2025, 1, 1),
+            vencimento=date(2027, 1, 1),
+            unidade="m",
+            incerteza="0.004",
+            fator_k="2",
+        )
+        url = "/admin/calibracao/calibracaotrena/add/"
+        data = {
+            "instrumento": str(self.instrumento.pk), "data_calibracao": "2026-01-01",
+            "tipo": "fita_analogica", "unidade": "m", "capacidade": "5",
+            "faixa_inicial": "0", "faixa_final": "5",
+            "padroes_utilizados-TOTAL_FORMS": "1", "padroes_utilizados-INITIAL_FORMS": "0",
+            "padroes_utilizados-0-padrao": str(padrao.pk), "padroes_utilizados-0-funcao": "referência",
+            "pontos-TOTAL_FORMS": "1", "pontos-INITIAL_FORMS": "0",
+            "pontos-0-ordem": "1", "pontos-0-nominal": "1", "pontos-0-referencia": "1",
+            "pontos-0-incerteza_padrao_expandida": "0,004", "pontos-0-fator_k_padrao": "2",
+            "pontos-0-leitura_1": "1", "pontos-0-leitura_2": "1", "pontos-0-leitura_3": "1",
+            "_save": "Salvar",
+        }
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, getattr(response, "context_data", None))
+        fonte = TrenaIncertezaFonte.objects.get(fonte="Padrão de referência (automático)")
+        self.assertEqual(fonte.valor_entrada, Decimal("0.004"))
+        self.assertEqual(fonte.divisor, Decimal("2"))
+        self.assertEqual(fonte.tipo, "B")
+
+    def test_faixa_do_padrao_preenche_u_automaticamente_e_usa_pior_caso_na_lacuna(self):
+        from calibracao.models import Padrao, PadraoFaixaIncerteza
+        from calibracao.trena_models import TrenaPonto
+
+        calibracao = CalibracaoTrena.objects.create(
+            instrumento=self.instrumento, data_calibracao=date(2026, 1, 1),
+            tipo="fita_analogica", unidade="mm", capacidade=60000,
+            faixa_inicial=0, faixa_final=60000,
+        )
+        padrao = Padrao.objects.create(
+            codigo="DSP-FAIXAS", descricao="Padrão por faixas",
+            numero_certificado="CERT-FAIXAS", data_calibracao=date(2025, 1, 1),
+            vencimento=date(2027, 1, 1), unidade="mm",
+        )
+        PadraoFaixaIncerteza.objects.create(padrao=padrao, faixa_inicial=0, faixa_final=3000, incerteza_expandida="0.18", fator_k=2, unidade="mm")
+        PadraoFaixaIncerteza.objects.create(padrao=padrao, faixa_inicial=3500, faixa_final=60000, incerteza_expandida="0.30", fator_k=2, unidade="mm")
+        from calibracao.services.trena_padroes import registrar_padrao, selecionar_incerteza_padrao
+        registrar_padrao(calibracao.pk, padrao.pk, "referência")
+        ponto = TrenaPonto.objects.create(calibracao=calibracao, ordem=1, nominal=3200, referencia=3200)
+        selecao = selecionar_incerteza_padrao(ponto)
+        self.assertEqual(selecao["incerteza"], Decimal("0.30"))
+        self.assertEqual(selecao["criterio"], "pior_caso_conservador")
+        ponto.nominal = 70000
+        self.assertEqual(selecionar_incerteza_padrao(ponto)["criterio"], "fora_faixa")
+
+    def test_rascunho_antigo_usa_u_e_k_do_snapshot_sem_faixas(self):
+        from calibracao.models import Padrao
+        from calibracao.trena_models import TrenaPonto, TrenaPadrao
+        from calibracao.services.trena_padroes import selecionar_incerteza_padrao
+
+        calibracao = CalibracaoTrena.objects.create(
+            instrumento=self.instrumento, data_calibracao=date(2026, 1, 1),
+            tipo="fita_analogica", unidade="mm", capacidade=60000,
+            faixa_inicial=0, faixa_final=60000,
+        )
+        padrao = Padrao.objects.create(
+            codigo="DSP-SNAPSHOT", descricao="Padrão histórico",
+            vencimento=date(2027, 1, 1),
+        )
+        TrenaPadrao.objects.create(
+            calibracao=calibracao, padrao=padrao, funcao="referência",
+            identificacao_historica={"incerteza": "0.015", "fator_k": "2.000"},
+        )
+        ponto = TrenaPonto.objects.create(calibracao=calibracao, ordem=1, nominal=3200, referencia=3200)
+        selecao = selecionar_incerteza_padrao(ponto)
+        self.assertEqual(selecao["incerteza"], Decimal("0.015"))
+        self.assertEqual(selecao["fator_k"], Decimal("2.000"))
+        self.assertEqual(selecao["criterio"], "snapshot_certificado")
+
+    def test_identificacao_historica_do_padrao_e_exibida_em_cartao(self):
+        from calibracao.models import Padrao
+        from calibracao.trena_models import TrenaPadrao
+
+        self.client.force_login(self.admin_user)
+        calibracao = CalibracaoTrena.objects.create(
+            instrumento=self.instrumento,
+            data_calibracao=date(2026, 1, 1),
+            tipo="laser",
+            unidade="m",
+            capacidade=5,
+            faixa_inicial=0,
+            faixa_final=5,
+        )
+        padrao = Padrao.objects.create(
+            codigo="DSP-VISUAL",
+            descricao="Padrão visual",
+            numero_certificado="CERT-VISUAL",
+            data_calibracao=date(2025, 1, 1),
+            vencimento=date(2027, 1, 1),
+        )
+        TrenaPadrao.objects.create(
+            calibracao=calibracao,
+            padrao=padrao,
+            funcao="referência",
+            identificacao_historica={
+                "codigo": "DSP-VISUAL",
+                "descricao": "Padrão visual",
+                "numero_certificado": "CERT-VISUAL",
+                "validacao_tecnica": "pendente",
+            },
+        )
+
+        response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Identificação histórica")
+        self.assertContains(response, "Nº do certificado")
+        self.assertContains(response, "CERT-VISUAL")
+        self.assertContains(response, "trena-historico-card")
+        self.assertNotContains(response, '"numero_certificado"')
+
     def test_planilha_exibe_previa_do_resultado_por_ponto(self):
         self.client.force_login(self.admin_user)
         calibracao = CalibracaoTrena.objects.create(instrumento=self.instrumento, data_calibracao="2026-01-01", tipo="fita_analogica", unidade="m", capacidade=5, faixa_inicial=0, faixa_final=5, resolucao="0.001", modelo_calculo="indicacao_referencia")
@@ -70,8 +195,12 @@ class TrenaAdminHttpTests(TestCase):
         TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="1.1")
         response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Prévia (média / erro / correção)")
-        self.assertContains(response, "1,100 / 0,100 / -0,100")
+        self.assertContains(response, "Média calculada")
+        self.assertContains(response, "Erro calculado")
+        self.assertContains(response, "Correção calculada")
+        self.assertContains(response, "1,100")
+        self.assertContains(response, "0,100")
+        self.assertContains(response, "-0,100")
 
     def test_previa_usa_zero_casas_quando_resolucao_e_unidade(self):
         self.client.force_login(self.admin_user)
@@ -81,7 +210,10 @@ class TrenaAdminHttpTests(TestCase):
         TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="10.4")
         response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/change/")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "10 / 0 / 0")
+        self.assertContains(response, "Média calculada")
+        self.assertContains(response, "Erro calculado")
+        self.assertContains(response, "Correção calculada")
+        self.assertContains(response, "10")
 
     def test_usuario_sem_permissao_nao_acessa(self):
         self.client.force_login(self.staff_user)

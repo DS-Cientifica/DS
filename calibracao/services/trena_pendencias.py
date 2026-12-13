@@ -30,6 +30,12 @@ def pendencias_rascunho(calibracao):
         leituras = list(ponto.leituras.values_list("valor", flat=True))
         if ponto.referencia is None:
             pendencias.append(f"{nome}: informe a referência.")
+        if ponto.criterio_incerteza_padrao == "fora_faixa":
+            pendencias.append(f"{nome}: ponto fora da faixa total do padrão; utilize outro padrão ou obtenha aprovação técnica formal.")
+        elif ponto.criterio_incerteza_padrao == "pior_caso_conservador":
+            pendencias.append(f"{nome}: U do padrão definida pelo pior caso conservador; valide o critério técnico.")
+        if (ponto.incerteza_padrao_expandida is None) != (ponto.fator_k_padrao is None):
+            pendencias.append(f"{nome}: informe simultaneamente U expandida e k do certificado do padrão, ou deixe ambos em branco.")
         if not leituras or any(valor is None for valor in leituras):
             pendencias.append(f"{nome}: registre as leituras completas.")
         elif len(leituras) < 3:

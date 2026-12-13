@@ -156,6 +156,28 @@ class TrenaPonto(models.Model):
     ordem = models.PositiveIntegerField()
     nominal = models.DecimalField(max_digits=20, decimal_places=6)
     referencia = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    correcao_padrao = models.DecimalField(
+        max_digits=20,
+        decimal_places=9,
+        null=True,
+        blank=True,
+        help_text="Correção do padrão no ponto, na unidade da calibração. Em branco quando não informada no certificado.",
+    )
+    incerteza_padrao_expandida = models.DecimalField(
+        max_digits=20,
+        decimal_places=12,
+        null=True,
+        blank=True,
+        help_text="U expandida do certificado do padrão, convertida para a unidade da calibração.",
+    )
+    fator_k_padrao = models.DecimalField(
+        max_digits=12,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Fator k usado para obter a incerteza padrão U/k.",
+    )
+    criterio_incerteza_padrao = models.CharField(max_length=40, blank=True, editable=False)
     fator_abrangencia = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     graus_liberdade_efetivos = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True, editable=False)
     media_indicacao = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True, editable=False)
@@ -179,6 +201,10 @@ class TrenaPonto(models.Model):
             erros["nominal"] = "Ponto fora da faixa calibrada."
         if self.fator_abrangencia is not None and self.fator_abrangencia <= 0:
             erros["fator_abrangencia"] = "O fator deve ser positivo."
+        if self.incerteza_padrao_expandida is not None and self.incerteza_padrao_expandida < 0:
+            erros["incerteza_padrao_expandida"] = "A incerteza expandida do padrão não pode ser negativa."
+        if self.fator_k_padrao is not None and self.fator_k_padrao <= 0:
+            erros["fator_k_padrao"] = "O fator k do padrão deve ser positivo."
         if self.pk:
             anterior = type(self).objects.filter(pk=self.pk).values("calibracao_id", "nominal", "referencia").first()
             if anterior and (self.leituras.exists() or self.fontes_incerteza.exists()):
