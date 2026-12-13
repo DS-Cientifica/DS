@@ -1,11 +1,10 @@
 {% extends "admin/change_form.html" %}
 {% block object-tools-items %}
   {{ block.super }}
-  {% if change and original %}<li><a href="{% url 'admin:calibracao_calibracaotrena_previa' original.pk %}" target="_blank">Visualizar rascunho</a></li>{% endif %}
+  {% if change and original and has_change_permission and original.status != 'aprovada' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_revisar_padroes' original.pk %}">Revisar padrões</a></li>{% endif %}
+  {% if change and original %}<li><a href="{% url 'admin:calibracao_calibracaotrena_emissao_oficial' original.pk %}">Emissão oficial</a></li><li><a href="{% url 'admin:calibracao_calibracaotrena_pdf_oficial' original.pk %}" target="_blank">Conferir PDF da emissão</a></li>{% endif %}
   {% if change and original and original.status == 'em_revisao' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_rejeitar' original.pk %}">Rejeitar com justificativa</a></li>{% endif %}
-  {% if change and original and original.certificado_pdf %}<li><a href="{% url 'admin:calibracao_calibracaotrena_pdf' original.pk %}">Baixar PDF interno</a></li>{% endif %}
-  {% if change and original and original.status == 'aprovada' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_assinar' original.pk %}">Assinar com A1</a></li>{% endif %}
-  {% if change and original and original.status == 'aprovada' %}<li><form method="post" action="{% url 'admin:calibracao_calibracaotrena_publicar' original.pk %}" style="display:inline">{% csrf_token %}<button type="submit" class="button">Publicar certificado</button></form></li>{% endif %}
+  {% if change and original and original.certificado_pdf and original.modelo_calculo_snapshot.emissao != 'oficial' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_pdf' original.pk %}">PDF de teste anterior (histórico)</a></li>{% endif %}
 {% endblock %}
 
 {% block after_field_sets %}

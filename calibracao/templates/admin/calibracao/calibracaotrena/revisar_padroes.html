@@ -1,0 +1,26 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><strong>{{ original.instrumento }}</strong> — Calibração em {{ original.data_calibracao|date:"d/m/Y" }}</p>
+<p>Abra o certificado de cada padrão e confira os dados históricos abaixo. Registre a revisão de um padrão por vez, com a justificativa técnica. A revisão fica registrada com seu usuário e data.</p>
+{% for uso in padroes %}
+<fieldset class="module aligned">
+  <h2>{{ uso.identificacao_historica.codigo|default:uso.padrao.codigo }} — {{ uso.funcao }}</h2>
+  <div class="form-row">
+    <p>{{ uso.identificacao_historica.descricao }}</p>
+    <p><strong>Certificado:</strong> {{ uso.identificacao_historica.numero_certificado|default:"Não informado" }} — {{ uso.identificacao_historica.laboratorio_emitente|default:"Laboratório não informado" }}</p>
+    <p><strong>Data da calibração do padrão:</strong> {{ uso.identificacao_historica.data_calibracao|default:"Não informada" }} · <strong>Validade:</strong> {{ uso.identificacao_historica.vencimento|default:"Não informada" }}</p>
+    <p><strong>Incerteza registrada:</strong> {{ uso.identificacao_historica.incerteza|default:"Não informada" }} {{ uso.identificacao_historica.unidade }} · <strong>k:</strong> {{ uso.identificacao_historica.fator_k|default:"Não informado" }}</p>
+    {% for faixa in uso.identificacao_historica.faixas_incerteza %}<p>Faixa: {{ faixa.faixa_inicial }} a {{ faixa.faixa_final }} {{ faixa.unidade }} · U: {{ faixa.incerteza_expandida }} · k: {{ faixa.fator_k }}</p>{% endfor %}
+    <p><strong>Revisão:</strong> {{ uso.identificacao_historica.validacao_tecnica|default:"pendente" }}{% if uso.identificacao_historica.revisado_por %} — {{ uso.identificacao_historica.revisado_por }} — {{ uso.identificacao_historica.revisado_em }}{% endif %}</p>
+    {% if uso.identificacao_historica.justificativa_revisao %}<p>{{ uso.identificacao_historica.justificativa_revisao }}</p>{% endif %}
+    {% if uso.identificacao_historica.certificado_arquivo %}<p><a href="{% url 'admin:calibracao_calibracaotrena_certificado_padrao' original.pk uso.pk %}" target="_blank" rel="noopener">Abrir certificado do padrão {{ uso.padrao.codigo }}</a></p>{% endif %}
+  </div>
+</fieldset>
+{% empty %}<p>Nenhum padrão registrado. Volte à calibração e registre os padrões utilizados.</p>{% endfor %}
+{% if original.status != 'aprovada' %}
+<form method="post">{% csrf_token %}{{ form.as_p }}
+<div class="submit-row"><input type="submit" value="Registrar revisão do padrão" class="default"></div>
+</form>
+{% endif %}
+<p><a href="{% url 'admin:calibracao_calibracaotrena_change' original.pk %}">Voltar à calibração</a></p>
+{% endblock %}

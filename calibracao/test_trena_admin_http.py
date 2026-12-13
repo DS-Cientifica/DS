@@ -399,7 +399,7 @@ class TrenaAdminHttpTests(TestCase):
         from calibracao.trena_models import TrenaPonto, TrenaLeitura
         ponto = TrenaPonto.objects.create(calibracao=c, ordem=1, nominal=1, referencia=1)
         TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="1.1")
-        url = f"/admin/calibracao/calibracaotrena/{c.pk}/previa/"
+        url = f"/admin/calibracao/calibracaotrena/{c.pk}/memoria/"
         self.client.force_login(self.staff_user)
         self.assertEqual(self.client.get(url).status_code, 403)
         self.client.force_login(self.admin_user)

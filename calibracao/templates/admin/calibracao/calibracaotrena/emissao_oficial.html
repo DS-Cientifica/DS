@@ -1,0 +1,36 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><strong>{{ original.instrumento }}</strong> · Certificado {{ original.certificado_numero|default:"a atribuir" }} · {{ original.data_calibracao|date:"d/m/Y" }}</p>
+<p><a href="{% url 'admin:calibracao_calibracaotrena_change' original.pk %}">Editar / consultar calibração</a> · <a href="{% url 'admin:calibracao_calibracaotrena_pdf_oficial' original.pk %}" target="_blank" rel="noopener">Conferir PDF da emissão</a> · <a href="{% url 'admin:calibracao_calibracaotrena_pdf_oficial' original.pk %}?download=1">Baixar o mesmo PDF</a></p>
+{{ form.non_field_errors }}
+{% if erro_integridade %}<p class="errornote">{{ erro_integridade }}</p>{% endif %}
+{% if certificado.publicado %}
+<h2>Certificado publicado</h2><p>A consulta pública utiliza o PDF assinado.</p>
+<p><a href="{% url 'certificados:consulta' certificado.uuid_publico %}" target="_blank" rel="noopener">Abrir consulta pública</a></p>
+{% elif oficial %}
+<h2>Aprovação oficial registrada</h2>
+<p>Responsável técnico: {{ original.responsavel_tecnico_ref }}. Aprovação por {{ original.aprovado_por }} em {{ original.aprovado_em }}. O conteúdo está congelado.</p>
+{% if not erro_integridade %}
+{% if assinatura %}
+<p>Assinatura PAdES: {{ assinatura.signatario_nome }} · {{ assinatura.assinado_em }}. Integridade criptográfica verificada.</p>
+{% if pode_publicar %}<form method="post" action="{% url 'admin:calibracao_calibracaotrena_publicar' original.pk %}">{% csrf_token %}<p>Publicar disponibiliza a consulta e o download do PDF assinado neste ambiente do AXION.</p><button type="submit" class="button default">Publicar certificado assinado</button></form>{% endif %}
+{% else %}<p>Confira o PDF acima e prossiga com a assinatura.</p><a class="button" href="{% url 'admin:calibracao_calibracaotrena_assinar' original.pk %}">Assinar certificado oficial com A1</a>{% endif %}
+{% endif %}
+{% else %}
+<h2>1. Preparar os registros</h2>
+{% if original.status == 'aprovada' %}
+<p>A aprovação existente é do fluxo antigo de teste. Prepare a emissão oficial para corrigir os registros. O número e o PDF anterior serão preservados.</p>
+{% if pode_aprovar %}<form method="post">{% csrf_token %}<input type="hidden" name="acao" value="preparar"><p><label for="justificativa_preparacao">Justificativa</label><br><textarea id="justificativa_preparacao" name="justificativa" rows="3" required></textarea></p><button type="submit" class="button">Preparar emissão oficial</button></form>{% endif %}
+{% endif %}
+<p>Confira responsável técnico, técnico executante, local, método utilizado, quantidade de pontos e qual instrumento forneceu as leituras. O modelo “Comparação: indicação da trena menos média corrigida do padrão” se aplica quando as leituras são do padrão.</p>
+<p><a href="{% url 'admin:calibracao_calibracaotrena_revisar_padroes' original.pk %}">Revisar padrões e certificados de referência</a></p>
+<h2>2. Revisar o orçamento de incerteza</h2>
+<p>Em cada ponto, registre todas as contribuições aplicáveis, unidades, divisores, sensibilidades, graus de liberdade, justificativas e correlações. Marque cada fonte como validada somente após a revisão. Leituras iguais não eliminam a contribuição da resolução.</p>
+<p>{% for ponto in pontos %}<a href="{% url 'admin:calibracao_trenaponto_change' ponto.pk %}">Ponto {{ ponto.ordem }} ({{ ponto.nominal }} {{ original.unidade }})</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+{% if pendencias %}<div class="errornote"><strong>Pendências para aprovação oficial:</strong><ul>{% for pendencia in pendencias %}<li>{{ pendencia }}</li>{% endfor %}</ul></div>{% endif %}
+<h2>3. Aprovar tecnicamente</h2>
+{% if original.status == 'rascunho' or original.status == 'rejeitada' %}<form method="post">{% csrf_token %}<input type="hidden" name="acao" value="enviar"><button type="submit" class="button">Enviar para revisão técnica</button></form>{% endif %}
+{% if original.status == 'em_revisao' and pode_aprovar %}<form method="post">{% csrf_token %}<input type="hidden" name="acao" value="aprovar">{{ form.as_p }}<div class="submit-row"><input type="submit" value="Aprovar e gerar certificado oficial" class="default"></div></form>{% endif %}
+<p>A aprovação gera o PDF oficial e registra a análise técnica. Em seguida, confira o arquivo, assine com A1 e publique. Sem regra de decisão aprovada, o certificado apresenta os resultados sem declarar conformidade do instrumento.</p>
+{% endif %}
+{% endblock %}

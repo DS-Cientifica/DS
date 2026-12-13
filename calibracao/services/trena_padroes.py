@@ -1,14 +1,60 @@
 """Operações de rascunho para rastreabilidade de padrões de trena."""
-from django.core.exceptions import ValidationError
+from datetime import date
+
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from calibracao.models import Padrao
-from calibracao.trena_models import CalibracaoTrena, TrenaPadrao, TrenaIncertezaFonte
+from calibracao.trena_models import CalibracaoTrena, TrenaPadrao, TrenaIncertezaFonte, TrenaEvento
 from calibracao.services.trena_calculation import converter, numero
 
 
 def _texto(valor):
     return None if valor is None else str(valor)
+
+
+@transaction.atomic
+def revisar_rastreabilidade(calibracao_id, uso_id, *, usuario, justificativa, confirmado=False):
+    """Registra a revisão humana do certificado histórico, sem aprovar a calibração."""
+    if not getattr(usuario, "is_authenticated", False) or not usuario.has_perm("calibracao.change_calibracaotrena"):
+        raise PermissionDenied("Você não possui permissão para revisar esta calibração.")
+    if not confirmado or not justificativa or not justificativa.strip():
+        raise ValidationError("Confirme a conferência do certificado e registre a justificativa técnica.")
+    calibracao = CalibracaoTrena.objects.select_for_update().get(pk=calibracao_id)
+    if calibracao.status not in {CalibracaoTrena.Status.RASCUNHO, CalibracaoTrena.Status.EM_REVISAO, CalibracaoTrena.Status.REJEITADA}:
+        raise ValidationError("A revisão dos padrões deve ocorrer antes da aprovação da calibração.")
+    uso = TrenaPadrao.objects.select_for_update().get(pk=uso_id, calibracao=calibracao)
+    historico = dict(uso.identificacao_historica or {})
+    if historico.get("validacao_tecnica") == "validada":
+        return uso
+    obrigatorios = ("numero_certificado", "laboratorio_emitente", "certificado_arquivo")
+    if any(not str(historico.get(campo) or "").strip() for campo in obrigatorios):
+        raise ValidationError("O registro histórico precisa identificar o certificado, o laboratório emitente e o arquivo do certificado.")
+    try:
+        data_certificado = date.fromisoformat(historico.get("data_calibracao") or "")
+        vencimento = date.fromisoformat(historico.get("vencimento") or "")
+    except (TypeError, ValueError):
+        raise ValidationError("Revise as datas de calibração e validade no registro histórico do padrão.")
+    if not data_certificado <= calibracao.data_calibracao <= vencimento:
+        raise ValidationError("O certificado histórico do padrão não abrange a data desta calibração.")
+    if uso.padrao.status == "suspenso":
+        raise ValidationError("O padrão está suspenso; resolva a suspensão antes da revisão.")
+    historico.update({
+        "validacao_tecnica": "validada",
+        "revisado_por_id": str(usuario.pk),
+        "revisado_por": usuario.get_username(),
+        "revisado_em": timezone.now().isoformat(),
+        "justificativa_revisao": justificativa.strip(),
+    })
+    uso.identificacao_historica = historico
+    uso.save(update_fields=("identificacao_historica",))
+    TrenaEvento.objects.create(
+        calibracao=calibracao, acao="revisao_rastreabilidade", usuario=usuario,
+        de_status=calibracao.status, para_status=calibracao.status,
+        justificativa=f"Padrão {historico.get('codigo') or uso.padrao.codigo}; uso {uso.pk}; certificado {historico['numero_certificado']}: {justificativa.strip()}",
+    )
+    return uso
 
 
 @transaction.atomic

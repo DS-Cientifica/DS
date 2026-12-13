@@ -1,9 +1,4 @@
-"""Fluxo controlado de revisão de calibrações de trenas.
-
-Este fluxo cria um certificado interno de teste, sem publicação pública. A
-publicação/QR continua delegada ao serviço de certificados existente e só pode
-ocorrer após a validação metrológica e assinatura previstas naquele fluxo.
-"""
+"""Transições, assinatura e publicação de trenas, preservando o legado de teste."""
 from io import BytesIO
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -123,7 +118,7 @@ def _snapshot_modelo(calibracao):
     }
 
 
-def _registrar_certificado_oficial_rascunho(calibracao, pdf, usuario):
+def _registrar_certificado_oficial_rascunho(calibracao, pdf, usuario, *, oficial=False):
     """Cria somente o registro oficial em rascunho, sem publicar nem gerar QR."""
     from certificados.models import CertificadoCalibracao, PadraoUtilizado, RevisaoCertificado
     from documentos.services.documentos import registrar_documento
@@ -136,17 +131,19 @@ def _registrar_certificado_oficial_rascunho(calibracao, pdf, usuario):
         .order_by("-revisao", "-criado_em")
         .first()
     )
-    if certificado:
+    if certificado and not oficial:
         return certificado
+    if certificado and certificado.publicado:
+        raise ValidationError("Certificado já publicado; utilize uma nova revisão controlada.")
     nome = f"{calibracao.certificado_numero}-trena.pdf"
     documento = registrar_documento(
         ContentFile(pdf, name=nome),
-        tipo_documento="Certificado de calibração de trena (rascunho)",
+        tipo_documento="Certificado de calibração de trena (aprovado)" if oficial else "Certificado de calibração de trena (rascunho)",
         objeto=calibracao,
         usuario=usuario,
         imutavel=True,
     )
-    certificado = CertificadoCalibracao.objects.create(
+    valores = dict(
         numero=calibracao.certificado_numero,
         calibracao_content_type=content_type,
         calibracao_object_id=str(calibracao.pk),
@@ -158,9 +155,21 @@ def _registrar_certificado_oficial_rascunho(calibracao, pdf, usuario):
         publicado=False,
         permitir_download_publico=False,
     )
+    if oficial:
+        valores.update(data_emissao=calibracao.data_emissao, status=CertificadoCalibracao.Status.APROVADO,
+            aprovado_por=usuario, aprovado_em=calibracao.aprovado_em, revisao=int(calibracao.revisao or "0"))
+    if certificado:
+        documento_anterior = certificado.documento_id
+        for campo, valor in valores.items():
+            setattr(certificado, campo, valor)
+        certificado.save()
+        RevisaoCertificado.objects.create(certificado=certificado, acao="preparacao_oficial", usuario=usuario,
+            justificativa=f"PDF de teste preservado no documento {documento_anterior}; substituído por PDF aprovado para emissão oficial.")
+    else:
+        certificado = CertificadoCalibracao.objects.create(**valores)
     for uso in calibracao.padroes_utilizados.select_related("padrao"):
         historico = uso.identificacao_historica if isinstance(uso.identificacao_historica, dict) else {}
-        PadraoUtilizado.objects.create(
+        registro_padrao = dict(
             certificado=certificado,
             padrao=uso.padrao,
             documento=None,
@@ -173,10 +182,17 @@ def _registrar_certificado_oficial_rascunho(calibracao, pdf, usuario):
             validade=historico.get("vencimento") or uso.padrao.vencimento,
             situacao_na_data=situacao_padrao_na_data(uso.padrao, calibracao.data_calibracao),
         )
+        existente = certificado.padroes_utilizados.filter(padrao=uso.padrao).first()
+        if existente:
+            for campo, valor in registro_padrao.items():
+                setattr(existente, campo, valor)
+            existente.save()
+        else:
+            PadraoUtilizado.objects.create(**registro_padrao)
     RevisaoCertificado.objects.create(
         certificado=certificado,
-        acao="rascunho_trena",
-        justificativa="Registro oficial criado em rascunho; publicação e QR bloqueados até validação e assinatura.",
+        acao="aprovacao_oficial" if oficial else "rascunho_trena",
+        justificativa="PDF oficial aprovado; publicação bloqueada até assinatura A1." if oficial else "Registro de teste criado em rascunho; publicação bloqueada.",
         usuario=usuario,
     )
     return certificado
@@ -184,6 +200,7 @@ def _registrar_certificado_oficial_rascunho(calibracao, pdf, usuario):
 
 @transaction.atomic
 def aprovar_em_teste(calibracao, *, usuario):
+    """Compatibilidade com o legado; indisponível nas ações do admin oficial."""
     if not _usuario_ok(usuario, "calibracao.change_calibracaotrena"):
         raise PermissionDenied("Você não possui permissão para aprovar.")
     calibracao = CalibracaoTrena.objects.select_for_update().get(pk=calibracao.pk)
@@ -233,7 +250,7 @@ def rejeitar(calibracao, *, usuario, justificativa):
 
 @transaction.atomic
 def assinar_a1(calibracao, *, certificado_a1, senha, usuario):
-    """Assina o PDF interno usando o mesmo serviço PAdES do AXION.
+    """Assina o PDF oficial congelado usando o serviço PAdES do AXION.
 
     O arquivo e a senha são usados apenas em memória; a publicação continua
     sendo uma operação separada e explicitamente autorizada.
@@ -241,21 +258,26 @@ def assinar_a1(calibracao, *, certificado_a1, senha, usuario):
     if not _usuario_ok(usuario, "calibracao.change_calibracaotrena"):
         raise PermissionDenied("Você não possui permissão para assinar.")
     from documentos.services.assinaturas import registrar_assinatura_pdf_a1
+    from certificados.services import certificado_publico_da_calibracao
+    from .trena_emissao import pdf_oficial_integro
     calibracao = CalibracaoTrena.objects.select_for_update().get(pk=calibracao.pk)
-    if calibracao.status != CalibracaoTrena.Status.APROVADA or not calibracao.certificado_pdf:
-        raise ValidationError("Somente uma calibração aprovada em teste com PDF pode ser assinada.")
-    with calibracao.certificado_pdf.open("rb") as arquivo:
-        pdf = arquivo.read()
-    return registrar_assinatura_pdf_a1(
+    certificado = certificado_publico_da_calibracao(calibracao)
+    if certificado and certificado.publicado:
+        raise ValidationError("O certificado já foi publicado; não substitua sua assinatura.")
+    pdf = pdf_oficial_integro(calibracao)
+    assinatura = registrar_assinatura_pdf_a1(
         objeto=calibracao,
         pdf=pdf,
         certificado_a1=certificado_a1,
         senha=senha,
         usuario=usuario,
         nome_arquivo=f"{calibracao.certificado_numero}-trena",
-        revisao_referencia="00",
+        revisao_referencia=calibracao.revisao or "00",
         motivo=f"Assinatura digital do certificado de calibração de trena {calibracao.certificado_numero}",
     )
+    _evento(calibracao, "assinatura_oficial", calibracao.status, calibracao.status, usuario,
+        f"Assinatura PAdES {assinatura.pk}; signatário {assinatura.signatario_nome}.")
+    return assinatura
 
 
 @transaction.atomic
@@ -267,14 +289,11 @@ def publicar_assinado(calibracao, *, usuario):
     from documentos.services.assinaturas import assinatura_atual_para_pdf
     from documentos.services.documentos import verificar_integridade
     from certificados.services import certificado_publico_da_calibracao
+    from certificados.services import _vincular_etiqueta_reservada
+    from .trena_emissao import pdf_oficial_integro
 
     calibracao = CalibracaoTrena.objects.select_for_update().get(pk=calibracao.pk)
-    if calibracao.status != CalibracaoTrena.Status.APROVADA:
-        raise ValidationError("Somente uma calibração aprovada pode ser publicada.")
-    if not calibracao.validacao_metrologica_aprovada:
-        raise ValidationError("Publicação bloqueada: falta aprovação metrológica formal do método, orçamento e regra de decisão.")
-    with calibracao.certificado_pdf.open("rb") as arquivo:
-        pdf = arquivo.read()
+    pdf = pdf_oficial_integro(calibracao)
     assinatura = assinatura_atual_para_pdf(calibracao, pdf)
     if not assinatura or not assinatura.integridade_verificada:
         raise ValidationError("Assine o PDF com A1 e confirme a integridade antes da publicação.")
@@ -286,29 +305,17 @@ def publicar_assinado(calibracao, *, usuario):
         raise ValidationError("O rascunho oficial do certificado não foi encontrado.")
     if certificado.publicado:
         return certificado
-    # A emissão ocorre na conclusão/publicação, após assinatura e validação;
-    # a assinatura isolada não deve antecipar a data oficial do certificado.
-    data_emissao = calibracao.data_emissao or timezone.localdate()
-    if calibracao.data_emissao is None:
-        calibracao.data_emissao = data_emissao
-        calibracao.save(update_fields=("data_emissao", "atualizado_em"))
+    # A data já consta do PDF aprovado e assinado: não alterá-la na publicação.
+    data_emissao = calibracao.data_emissao
     certificado.documento = assinatura.documento_assinado
     certificado.status = CertificadoCalibracao.Status.VALIDO
     certificado.publicado = True
     certificado.permitir_download_publico = True
-    certificado.aprovado_por = usuario
-    certificado.aprovado_em = timezone.now()
+    certificado.aprovado_por = calibracao.aprovado_por
+    certificado.aprovado_em = calibracao.aprovado_em
     certificado.data_emissao = data_emissao
     certificado.save(update_fields=("documento", "status", "publicado", "permitir_download_publico", "aprovado_por", "aprovado_em", "data_emissao", "atualizado_em"))
-    etiqueta = EtiquetaCalibracaoQR.objects.select_for_update().filter(pk=calibracao.etiqueta_qr_id).first()
-    if etiqueta:
-        if etiqueta.status != EtiquetaCalibracaoQR.Status.RESERVADA or etiqueta.certificado_id:
-            raise ValidationError("A etiqueta reservada não está disponível para vinculação.")
-        etiqueta.certificado = certificado
-        etiqueta.status = EtiquetaCalibracaoQR.Status.VINCULADA
-        etiqueta.vinculada_por = usuario
-        etiqueta.vinculada_em = timezone.now()
-        etiqueta.full_clean()
-        etiqueta.save(update_fields=("certificado", "status", "vinculada_por", "vinculada_em", "atualizado_em"))
+    _vincular_etiqueta_reservada(certificado, calibracao, usuario=usuario)
     RevisaoCertificado.objects.create(certificado=certificado, acao="publicado", justificativa="Publicação controlada do certificado de trena após assinatura PAdES.", usuario=usuario)
+    _evento(calibracao, "publicacao_oficial", calibracao.status, calibracao.status, usuario, f"Certificado {certificado.numero} publicado após assinatura PAdES.")
     return certificado

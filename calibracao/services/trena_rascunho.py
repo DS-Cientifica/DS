@@ -45,6 +45,13 @@ def calcular_ponto_indicacao(ponto):
     if not modelo:
         raise ValidationError("Selecione o modelo de cálculo antes de calcular.")
     leituras = list(ponto.leituras.order_by("ordem").values_list("valor", flat=True))
+    if modelo == "comparacao_leituras_padrao":
+        # I é o traço/indicação da trena sob calibração; as leituras são do padrão.
+        resumo = resumo_indicacao(ponto.referencia, leituras, ponto.correcao_padrao)
+        if resumo is not None:
+            resumo["erro"] = -resumo["erro"]
+            resumo["correcao"] = -resumo["erro"]
+        return resumo
     if modelo == "indicacao_referencia":
         return resumo_indicacao(ponto.referencia, leituras, ponto.correcao_padrao)
     tipos = {"fita_analogica_v1": "fita_analogica", "fita_digital_v1": "fita_digital", "laser_v1": "laser"}

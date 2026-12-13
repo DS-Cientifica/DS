@@ -15,7 +15,7 @@ class CalibracaoTrena(models.Model):
     class Status(models.TextChoices):
         RASCUNHO = "rascunho", "Rascunho"
         EM_REVISAO = "em_revisao", "Em revisão"
-        APROVADA = "aprovada", "Aprovada (teste)"
+        APROVADA = "aprovada", "Aprovada"
         REJEITADA = "rejeitada", "Rejeitada"
     TIPOS = (("fita_analogica", "Fita analógica"), ("fita_digital", "Fita digital"), ("laser", "Medidor a laser"), ("outro", "Outro"))
     UNIDADES = (("mm", "mm"), ("cm", "cm"), ("m", "m"), ("in", "pol"))
@@ -44,6 +44,7 @@ class CalibracaoTrena(models.Model):
     modelo_calculo = models.CharField(
         max_length=32, blank=True,
         choices=(
+            ("comparacao_leituras_padrao", "Comparação: indicação da trena menos média corrigida do padrão"),
             ("indicacao_referencia", "Indicação média menos referência"),
             ("fita_analogica_v1", "Trena analógica — fita materializada"),
             ("fita_digital_v1", "Trena digital — fita e indicação"),
@@ -98,6 +99,7 @@ class CalibracaoTrena(models.Model):
     class Meta:
         verbose_name = "Calibração de trena"
         verbose_name_plural = "Calibrações de trenas"
+        permissions = [("aprovar_calibracaotrena", "Pode aprovar tecnicamente certificados de trena")]
         constraints = [models.CheckConstraint(condition=Q(capacidade__gt=0), name="trena_capacidade_positiva"), models.CheckConstraint(condition=Q(faixa_inicial__gte=0, faixa_final__gte=F("faixa_inicial"), faixa_final__lte=F("capacidade")), name="trena_faixa_valida")]
 
     def clean(self):
