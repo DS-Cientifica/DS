@@ -1047,6 +1047,31 @@ class Calibracao(models.Model):
             "Científica podem receber a assinatura digital A1 da empresa."
         ),
     )
+
+    responsavel_tecnico_ref = models.ForeignKey(
+        "calibracao.ResponsavelCertificado",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="calibracoes_gerais_responsavel",
+        verbose_name="Responsável técnico",
+    )
+    tecnico_executante_ref = models.ForeignKey(
+        "calibracao.ResponsavelCertificado",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="calibracoes_gerais_executante",
+        verbose_name="Técnico executante",
+    )
+    funcao_signatario = models.CharField(
+        max_length=255,
+        blank=True,
+        default="RESPONSÁVEL / SIGNATÁRIO AUTORIZADO",
+        verbose_name="Função do signatário",
+    )
+    resultado_final = models.TextField(blank=True, verbose_name="Resultado final")
+    observacoes_certificado = models.TextField(blank=True, verbose_name="Observações do certificado")
 
     # 📏 METODOLOGIA
     metodo = models.TextField(blank=True)

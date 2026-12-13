@@ -7,6 +7,11 @@ from django.db.models import F, Q
 
 class CalibracaoTrena(models.Model):
     ORIGENS_CERTIFICADO = (("emitido_ds", "Emitido pela DS Científica"), ("terceiro", "Emitido por terceiro"))
+    RESULTADO_FINAL_CHOICES = (
+        ("", "---------"),
+        ("conforme", "Equipamento conforme, dentro do critério de aceitação informado"),
+        ("nao_conforme", "Equipamento não conforme, fora do critério de aceitação informado"),
+    )
     class Status(models.TextChoices):
         RASCUNHO = "rascunho", "Rascunho"
         EM_REVISAO = "em_revisao", "Em revisão"
@@ -17,11 +22,23 @@ class CalibracaoTrena(models.Model):
     instrumento = models.ForeignKey("calibracao.Instrumento", on_delete=models.PROTECT, related_name="calibracoes_trena")
     data_calibracao = models.DateField()
     tipo = models.CharField(max_length=20, choices=TIPOS)
+    tipo_descricao = models.CharField(
+        "Descrição do tipo (quando Outro)",
+        max_length=100,
+        blank=True,
+        help_text="Preencha somente quando o tipo selecionado for Outro.",
+    )
     unidade = models.CharField(max_length=2, choices=UNIDADES, default="m")
     capacidade = models.DecimalField(max_digits=20, decimal_places=6)
     faixa_inicial = models.DecimalField(max_digits=20, decimal_places=6, default=0)
     faixa_final = models.DecimalField(max_digits=20, decimal_places=6)
     resolucao = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    casas_decimais_padrao = models.PositiveSmallIntegerField(
+        "Casas decimais do padrão",
+        default=3,
+        choices=tuple((i, str(i)) for i in range(0, 7)),
+        help_text="Precisão de apresentação das leituras e da referência do padrão.",
+    )
     procedimento = models.ForeignKey("qualidade.Documento", on_delete=models.PROTECT, null=True, blank=True)
     metodo_descricao = models.TextField(blank=True)
     modelo_calculo = models.CharField(
@@ -61,10 +78,20 @@ class CalibracaoTrena(models.Model):
     motivo_rejeicao = models.TextField(blank=True)
     certificado_numero = models.CharField(max_length=100, blank=True, editable=False)
     certificado_pdf = models.FileField(upload_to="calibracoes/trenas/", null=True, blank=True, editable=False)
+    revisao = models.CharField(max_length=20, default="00", blank=True)
+    data_emissao = models.DateField(null=True, blank=True)
+    ordem_servico = models.CharField(max_length=100, blank=True)
+    local_calibracao = models.CharField(max_length=255, blank=True)
     origem_certificado = models.CharField(max_length=20, choices=ORIGENS_CERTIFICADO, default="emitido_ds")
     etiqueta_qr = models.ForeignKey("certificados.EtiquetaCalibracaoQR", on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_reservadas")
     validacao_metrologica_aprovada = models.BooleanField(default=False, help_text="Somente responsável técnico após validação formal do método, orçamento e regra de decisão.")
     criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_criadas")
+    responsavel_tecnico_ref = models.ForeignKey("calibracao.ResponsavelCertificado", on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_responsavel", verbose_name="Responsável técnico")
+    tecnico_executante_ref = models.ForeignKey("calibracao.ResponsavelCertificado", on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_executante", verbose_name="Técnico executante")
+    funcao_signatario = models.CharField(max_length=255, blank=True, default="RESPONSÁVEL / SIGNATÁRIO AUTORIZADO", verbose_name="Função do signatário")
+    resultado_final_status = models.CharField(max_length=30, choices=RESULTADO_FINAL_CHOICES, blank=True, verbose_name="Resultado final — status")
+    resultado_final = models.TextField(blank=True, verbose_name="Resultado final")
+    observacoes_certificado = models.TextField(blank=True, verbose_name="Observações do certificado")
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 
@@ -76,6 +103,8 @@ class CalibracaoTrena(models.Model):
     def clean(self):
         super().clean()
         erros = {}
+        if self.tipo == "outro" and not (self.tipo_descricao or "").strip():
+            erros["tipo_descricao"] = "Descreva o tipo de trena quando selecionar Outro."
         if self.resolucao is not None and self.resolucao <= 0:
             erros["resolucao"] = "A resolução deve ser positiva."
         if self.limite_inferior is not None and self.limite_superior is not None and self.limite_inferior > self.limite_superior:

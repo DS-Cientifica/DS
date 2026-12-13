@@ -9,12 +9,13 @@ from django.urls import path, reverse
 from django.forms.models import BaseInlineFormSet
 from django.utils.html import format_html, format_html_join
 from .trena_models import CalibracaoTrena, TrenaPonto, TrenaLeitura, TrenaPadrao, TrenaIncertezaFonte, TrenaCorrelacao
-from .models import _formatar_decimal_por_resolucao
+from .models import _formatar_decimal_por_resolucao, OrdemServico, Instrumento, ResponsavelCertificado
 from .services.trena_rascunho import adicionar_pontos_sugeridos, calcular_ponto_indicacao
 from .services.trena_padroes import registrar_padrao, sincronizar_fonte_padrao, selecionar_incerteza_padrao
 from .services.trena_pendencias import pendencias_rascunho
 from .services.trena_calculation import calcular_orcamento_ponto, graus_liberdade_welch_satterthwaite
 from .services.trena_fluxo import aprovar_em_teste, solicitar_revisao, rejeitar, assinar_a1, publicar_assinado
+from .company import EMPRESA_CERTIFICADO
 
 
 def _formatar_resultado_trena(valor, resolucao):
@@ -46,6 +47,17 @@ def _formatar_numero_trena(valor, casas=3):
         return f"{decimal_value:.{casas}f}".replace(".", ",")
     except (InvalidOperation, TypeError, ValueError):
         return str(valor)
+
+
+def _casas_decimais_origem(valor, padrao=3):
+    """Obtém a precisão declarada no valor de origem, sem alterar o cálculo."""
+    if valor in (None, ""):
+        return padrao
+    try:
+        decimal_value = valor if isinstance(valor, Decimal) else Decimal(str(valor))
+        return max(0, min(12, -decimal_value.as_tuple().exponent))
+    except (InvalidOperation, TypeError, ValueError):
+        return padrao
 
 
 def _veff_preliminar(ponto):
@@ -298,6 +310,12 @@ class CorrelacaoInline(admin.TabularInline):
 
 
 class TrenaRascunhoForm(forms.ModelForm):
+    ordem_servico_selecionada = forms.ModelChoiceField(
+        label="Ordem de serviço",
+        queryset=OrdemServico.objects.none(),
+        required=False,
+        help_text="Selecione uma OS do cliente. O número será gravado no certificado e usado para localizar o responsável da proposta.",
+    )
     etiqueta_qr_selecionada = forms.ModelChoiceField(
         label="Etiqueta física QR",
         queryset=None,
@@ -352,8 +370,19 @@ class TrenaRascunhoForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        ordens = OrdemServico.objects.exclude(status="cancelada").select_related("cliente", "proposta").order_by("-data_abertura", "-numero")
+        instrumento_id = (self.data.get("instrumento") if self.is_bound else None) or getattr(self.instance, "instrumento_id", None)
+        cliente_id = Instrumento.objects.filter(pk=instrumento_id).values_list("cliente_id", flat=True).first() if instrumento_id else None
+        if cliente_id:
+            ordens = ordens.filter(cliente_id=cliente_id)
+        if self.instance and self.instance.ordem_servico:
+            ordens = (ordens | OrdemServico.objects.filter(numero=self.instance.ordem_servico)).distinct()
+            self.initial.setdefault("ordem_servico_selecionada", OrdemServico.objects.filter(numero=self.instance.ordem_servico).values_list("pk", flat=True).first())
+        self.fields["ordem_servico_selecionada"].queryset = ordens
         self.fields["origem_certificado"].required = False
         self.initial.setdefault("origem_certificado", self.instance.origem_certificado or "emitido_ds")
+        self.fields["casas_decimais_padrao"].required = False
+        self.initial.setdefault("casas_decimais_padrao", self.instance.casas_decimais_padrao or 3)
         self.fields["regra_decisao"].required = False
         self.initial.setdefault("regra_decisao", self.instance.regra_decisao or "sem_avaliacao")
         from certificados.models import EtiquetaCalibracaoQR
@@ -376,6 +405,9 @@ class TrenaRascunhoForm(forms.ModelForm):
 
     def save(self, commit=True):
         instance = super().save(commit=False)
+        ordem = self.cleaned_data.get("ordem_servico_selecionada")
+        if ordem:
+            instance.ordem_servico = ordem.numero
         instance.origem_certificado = self.cleaned_data.get("origem_certificado") or "emitido_ds"
         instance.etiqueta_qr = self.cleaned_data.get("etiqueta_qr_selecionada")
         dados = dict(instance.condicoes_ambientais) if isinstance(instance.condicoes_ambientais, dict) else {}
@@ -419,7 +451,7 @@ class TrenaRascunhoForm(forms.ModelForm):
             CalibracaoTrena.Status.APROVADA,
         }:
             alterados = []
-            for nome in ("instrumento", "data_calibracao", "tipo", "unidade", "capacidade", "faixa_inicial", "faixa_final", "resolucao", "procedimento", "metodo_descricao", "modelo_calculo"):
+            for nome in ("instrumento", "data_calibracao", "tipo", "tipo_descricao", "unidade", "capacidade", "faixa_inicial", "faixa_final", "resolucao", "casas_decimais_padrao", "procedimento", "metodo_descricao", "modelo_calculo"):
                 if nome in self.changed_data:
                     alterados.append(self.fields[nome].label)
             if alterados:
@@ -495,19 +527,36 @@ class TrenaAdmin(admin.ModelAdmin):
         css = {"all": ("css/trena_admin.css",)}
     list_display = ("instrumento", "data_calibracao", "tipo", "capacidade", "unidade", "status", "certificado_numero")
     list_filter = ("status", "tipo", "unidade")
-    autocomplete_fields = ("instrumento", "procedimento")
-    readonly_fields = ("pendencias", "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "motivo_rejeicao", "certificado_numero", "certificado_pdf", "validacao_metrologica_aprovada", "modelo_calculo_versao", "modelo_calculo_snapshot", "criado_por", "criado_em", "atualizado_em")
+    autocomplete_fields = ("instrumento", "procedimento", "responsavel_tecnico_ref", "tecnico_executante_ref")
+    readonly_fields = ("pendencias", "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "motivo_rejeicao", "certificado_numero", "certificado_pdf", "data_emissao", "validacao_metrologica_aprovada", "modelo_calculo_versao", "modelo_calculo_snapshot", "criado_por", "criado_em", "atualizado_em")
     inlines = (TrenaPadraoInline, PontoInline)
     actions = ("gerar_pontos_sugeridos", "enviar_para_revisao", "aprovar_em_ambiente_de_teste")
     fieldsets = (
-        ("Identificação", {"classes": ("trena-section", "trena-identificacao"), "fields": ("instrumento", "data_calibracao", "tipo", "procedimento", "metodo_descricao", "modelo_calculo", "origem_certificado", "etiqueta_qr_selecionada")}),
-        ("Faixa", {"classes": ("trena-section", "trena-faixa"), "fields": ("unidade", "capacidade", "faixa_inicial", "faixa_final", "resolucao")}),
+        ("Identificação", {"classes": ("trena-section", "trena-identificacao"), "fields": ("certificado_numero", "revisao", "data_calibracao", "data_emissao", "ordem_servico_selecionada", "local_calibracao", "procedimento", "instrumento", "tipo", "tipo_descricao", "metodo_descricao", "modelo_calculo", "origem_certificado", "etiqueta_qr_selecionada")}),
+        ("Faixa", {"classes": ("trena-section", "trena-faixa"), "fields": ("unidade", "capacidade", "faixa_inicial", "faixa_final", "resolucao", "casas_decimais_padrao")}),
         ("Condições ambientais e de medição", {"classes": ("trena-section", "trena-condicoes"), "fields": TrenaRascunhoForm.AMBIENTAIS}),
         ("Inspeção do instrumento", {"classes": ("trena-section", "trena-inspecao"), "fields": tuple(TrenaRascunhoForm.ITENS_INSPECAO)}),
         ("Verificação e ajuste prévio", {"classes": ("trena-section", "trena-ajuste"), "description": "Registre o que foi efetivamente observado antes e depois do ajuste. O sistema não preenche esta informação automaticamente.", "fields": TrenaRascunhoForm.AJUSTE}),
         ("Critério de aceitação", {"classes": ("trena-section", "trena-criterio"), "fields": ("regra_decisao", "limite_inferior", "limite_superior", "banda_guarda", "criterio_origem", "criterio_revisao", "criterio_aceite_cliente", "regra_decisao_aprovada")}),
-        ("Fluxo e registros", {"classes": ("trena-section", "trena-fluxo"), "fields": ("status", "pendencias", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_numero", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
+        ("Certificado - Responsáveis e Observações", {"classes": ("trena-section", "trena-certificado"), "fields": ("responsavel_tecnico_ref", "tecnico_executante_ref", "funcao_signatario", "resultado_final_status", "resultado_final", "observacoes_certificado")}),
+        ("Fluxo e registros", {"classes": ("trena-section", "trena-fluxo"), "fields": ("status", "pendencias", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
     )
+
+    def get_changeform_initial_data(self, request):
+        initial = super().get_changeform_initial_data(request)
+        responsavel = ResponsavelCertificado.objects.filter(
+            nome="Diego Henrique Alves Saldanha", ativo=True
+        ).first()
+        if responsavel:
+            initial.setdefault("responsavel_tecnico_ref", responsavel.pk)
+            initial.setdefault("tecnico_executante_ref", responsavel.pk)
+            initial.setdefault("funcao_signatario", responsavel.cargo or "RESPONSÁVEL / SIGNATÁRIO AUTORIZADO")
+        return initial
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name in ("responsavel_tecnico_ref", "tecnico_executante_ref"):
+            kwargs["queryset"] = ResponsavelCertificado.objects.filter(ativo=True).order_by("nome")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def get_urls(self):
         return [
@@ -588,9 +637,10 @@ class TrenaAdmin(admin.ModelAdmin):
                     pass
             resumo_formatado = None
             if resumo:
+                casas_erro = obj.casas_decimais_padrao
                 resumo_formatado = {
                     "media": _formatar_resultado_trena(resumo["media"], obj.resolucao),
-                    "erro": _formatar_resultado_trena(resumo["erro"], obj.resolucao),
+                    "erro": _formatar_numero_trena(resumo["erro"], casas_erro),
                     "correcao": _formatar_resultado_trena(resumo["correcao"], obj.resolucao),
                 }
             veff = _veff_preliminar(ponto)
@@ -600,16 +650,54 @@ class TrenaAdmin(admin.ModelAdmin):
                 "resumo_formatado": resumo_formatado,
                 "orcamento": orcamento,
                 "nominal_formatado": _formatar_resultado_trena(ponto.nominal, obj.resolucao),
-                "referencia_formatada": _formatar_resultado_trena(ponto.referencia, obj.resolucao),
+                "referencia_formatada": _formatar_numero_trena(ponto.referencia, obj.casas_decimais_padrao),
                 "leituras_formatadas": [
-                    _formatar_resultado_trena(valor, obj.resolucao)
-                    for valor in ponto.leituras.order_by("ordem").values_list("valor", flat=True)
+                    _formatar_numero_trena(valor, obj.casas_decimais_padrao)
+                    for valor in (
+                        (resumo or {}).get("leituras_corrigidas")
+                        or ponto.leituras.order_by("ordem").values_list("valor", flat=True)
+                    )
                 ],
-                "incerteza_formatada": _formatar_numero_trena(orcamento["expandida"], 3) if orcamento else "—",
-                "fator_formatado": _formatar_numero_trena(orcamento["fator"], 2) if orcamento else "—",
-                "veff_formatado": _formatar_numero_trena(veff, 2) if isinstance(veff, (Decimal, int, float)) else (veff or "—"),
+                "incerteza_formatada": _formatar_numero_trena(
+                    orcamento["expandida"],
+                    2,
+                ) if orcamento else "—",
+                "fator_formatado": _formatar_numero_trena(
+                    orcamento["fator"],
+                    2,
+                ) if orcamento else "—",
+                "veff_formatado": _formatar_numero_trena(
+                    veff,
+                    _casas_decimais_origem(ponto.graus_liberdade_efetivos, 2),
+                ) if isinstance(veff, (Decimal, int, float)) else (veff or "—"),
             })
         cliente = obj.instrumento.cliente
+        responsavel_proposta = None
+        if (obj.ordem_servico or "").strip():
+            ordem = (
+                OrdemServico.objects
+                .filter(numero=obj.ordem_servico.strip())
+                .select_related("cliente", "proposta__cliente", "proposta__responsavel")
+                .first()
+            )
+            cliente_proposta = ordem.proposta.cliente if ordem and ordem.proposta_id else None
+            mesma_empresa = bool(
+                cliente_proposta
+                and (
+                    cliente_proposta.pk == cliente.pk
+                    or (
+                        cliente_proposta.cnpj
+                        and cliente.cnpj
+                        and cliente_proposta.cnpj == cliente.cnpj
+                    )
+                    or (
+                        (cliente_proposta.razao_social or "").strip().casefold()
+                        == (cliente.razao_social or "").strip().casefold()
+                    )
+                )
+            )
+            if ordem and mesma_empresa and ordem.proposta.responsavel_id:
+                responsavel_proposta = ordem.proposta.responsavel
         endereco_cliente = ", ".join(
             parte for parte in (
                 getattr(cliente, "endereco", ""), getattr(cliente, "numero", ""),
@@ -620,11 +708,13 @@ class TrenaAdmin(admin.ModelAdmin):
         condicoes = obj.condicoes_ambientais if isinstance(obj.condicoes_ambientais, dict) else {}
         inspecao = obj.inspecao if isinstance(obj.inspecao, dict) else {}
         return render(request, "calibracao/trena_previa.html", {
+            "empresa": EMPRESA_CERTIFICADO,
             "calibracao": obj,
             "resultados": resultados,
             "padroes": obj.padroes_utilizados.all(),
             "pendencias": pendencias_rascunho(obj),
             "cliente": cliente,
+            "responsavel_proposta": responsavel_proposta,
             "endereco_cliente": endereco_cliente or "Não informado",
             "faixa_indicacao": f"0 a {_formatar_resultado_trena(obj.capacidade, obj.resolucao)} {obj.unidade}",
             "faixa_utilizacao": f"{_formatar_resultado_trena(obj.faixa_inicial, obj.resolucao)} a {_formatar_resultado_trena(obj.faixa_final, obj.resolucao)} {obj.unidade}",

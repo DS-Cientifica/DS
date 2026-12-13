@@ -200,6 +200,15 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        responsaveis = ResponsavelCertificado.objects.filter(ativo=True).order_by("nome")
+        self.fields["responsavel_tecnico_ref"].queryset = responsaveis
+        self.fields["tecnico_executante_ref"].queryset = responsaveis
+        if not self.instance.pk:
+            responsavel = responsaveis.filter(nome="Diego Henrique Alves Saldanha").first()
+            if responsavel:
+                self.initial.setdefault("responsavel_tecnico_ref", responsavel.pk)
+                self.initial.setdefault("tecnico_executante_ref", responsavel.pk)
+                self.initial.setdefault("funcao_signatario", responsavel.cargo or "RESPONSÁVEL / SIGNATÁRIO AUTORIZADO")
         self.fields["metodo_selecionado"].queryset = Documento.objects.filter(
             tipo="metodo", status="vigente"
         ).order_by("codigo", "titulo", "revisao")
@@ -1851,7 +1860,7 @@ class CalibracaoAdmin(OrdemServicoAutomaticaAdminMixin, admin.ModelAdmin):
         "certificado_numero",
     )
 
-    autocomplete_fields = ("instrumento",)
+    autocomplete_fields = ("instrumento", "responsavel_tecnico_ref", "tecnico_executante_ref")
     list_select_related = ("instrumento", "instrumento__cliente")
     date_hierarchy = "data_calibracao"
 
@@ -2489,6 +2498,16 @@ class CalibracaoAdmin(OrdemServicoAutomaticaAdminMixin, admin.ModelAdmin):
                 "origem_certificado",
                 "modo_etiqueta_qr",
                 "etiqueta_qr_selecionada",
+            )
+        }),
+
+        ("Certificado - Responsáveis e Observações", {
+            "fields": (
+                "responsavel_tecnico_ref",
+                "tecnico_executante_ref",
+                "funcao_signatario",
+                "resultado_final",
+                "observacoes_certificado",
             )
         }),
 

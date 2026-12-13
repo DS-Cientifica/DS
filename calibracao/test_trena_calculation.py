@@ -23,8 +23,9 @@ class CalculosTrenaTests(SimpleTestCase):
     def test_erro_usa_referencia_corrigida_pelo_padrao(self):
         r = resumo_indicacao("1,000", ["1,000", "1,000", "1,000"], "0,002")
         self.assertEqual(r["referencia_corrigida"], Decimal("1.002"))
-        self.assertEqual(r["erro"], Decimal("-0.002"))
-        self.assertEqual(r["correcao"], Decimal("0.002"))
+        self.assertEqual(r["erro"], Decimal("0.002"))
+        self.assertEqual(r["leituras_corrigidas"], [Decimal("1.002")] * 3)
+        self.assertEqual(r["correcao"], Decimal("-0.002"))
 
     def test_valores_invalidos(self):
         with self.assertRaises(ValueError):

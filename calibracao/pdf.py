@@ -28,6 +28,19 @@ def gerar_pdf_calibracao(calibracao):
     y -= 20
     p.drawString(50, y, f"Status: {calibracao.get_status_display()}")
 
+    # Assinatura identificada no cadastro; não representa publicação digital.
+    y -= 70
+    nome_responsavel = (
+        getattr(getattr(calibracao, "responsavel_tecnico_ref", None), "nome", None)
+        or "Responsável técnico não informado"
+    )
+    funcao = getattr(calibracao, "funcao_signatario", None) or "RESPONSÁVEL / SIGNATÁRIO AUTORIZADO"
+    p.line(220, y, 390, y)
+    p.setFont("Helvetica-Bold", 10)
+    p.drawCentredString(305, y - 15, nome_responsavel)
+    p.setFont("Helvetica", 9)
+    p.drawCentredString(305, y - 30, funcao)
+
     p.showPage()
     p.save()
 

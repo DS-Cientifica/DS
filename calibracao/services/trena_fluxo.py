@@ -286,13 +286,19 @@ def publicar_assinado(calibracao, *, usuario):
         raise ValidationError("O rascunho oficial do certificado não foi encontrado.")
     if certificado.publicado:
         return certificado
+    # A emissão ocorre na conclusão/publicação, após assinatura e validação;
+    # a assinatura isolada não deve antecipar a data oficial do certificado.
+    data_emissao = calibracao.data_emissao or timezone.localdate()
+    if calibracao.data_emissao is None:
+        calibracao.data_emissao = data_emissao
+        calibracao.save(update_fields=("data_emissao", "atualizado_em"))
     certificado.documento = assinatura.documento_assinado
     certificado.status = CertificadoCalibracao.Status.VALIDO
     certificado.publicado = True
     certificado.permitir_download_publico = True
     certificado.aprovado_por = usuario
     certificado.aprovado_em = timezone.now()
-    certificado.data_emissao = timezone.localdate()
+    certificado.data_emissao = data_emissao
     certificado.save(update_fields=("documento", "status", "publicado", "permitir_download_publico", "aprovado_por", "aprovado_em", "data_emissao", "atualizado_em"))
     etiqueta = EtiquetaCalibracaoQR.objects.select_for_update().filter(pk=calibracao.etiqueta_qr_id).first()
     if etiqueta:

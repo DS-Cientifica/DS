@@ -28,26 +28,32 @@ def converter(valor, origem, destino):
 
 
 def resumo_indicacao(referencia, leituras, correcao_referencia=None):
-    """Calcula média, erro e correção usando a referência corrigida do padrão."""
+    """Calcula média, erro e correção aplicando Cpadrão a cada leitura.
+
+    A correção do padrão é uma correção da indicação observada pelo padrão:
+    ``Lcorr_i = Li + Cpadrão``. O erro é então ``E = média(Lcorr_i) - Vref``.
+    """
     ref = numero(referencia)
     correcao = numero(correcao_referencia) or Decimal(0)
     valores = [numero(item) for item in leituras]
     if ref is None or not valores or any(item is None for item in valores):
         return None
+    leituras_corrigidas = [valor + correcao for valor in valores]
     referencia_corrigida = ref + correcao
     n = Decimal(len(valores))
-    media = sum(valores, Decimal(0)) / n
-    erro = media - referencia_corrigida
+    media = sum(leituras_corrigidas, Decimal(0)) / n
+    erro = media - ref
     desvio = None
     incerteza_media = None
     if len(valores) >= 2:
         with localcontext() as ctx:
             ctx.prec = 28
-            desvio = (sum((v - media) ** 2 for v in valores) / (n - 1)).sqrt()
+            desvio = (sum((v - media) ** 2 for v in leituras_corrigidas) / (n - 1)).sqrt()
             incerteza_media = desvio / n.sqrt()
     return {"media": media, "erro": erro, "correcao": -erro,
             "referencia_corrigida": referencia_corrigida,
             "correcao_padrao": correcao,
+            "leituras_corrigidas": leituras_corrigidas,
             "desvio_padrao": desvio, "incerteza_media": incerteza_media,
             "repeticoes": len(valores)}
 
