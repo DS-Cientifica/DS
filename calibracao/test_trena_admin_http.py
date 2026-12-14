@@ -415,3 +415,33 @@ class TrenaAdminHttpTests(TestCase):
         self.assertContains(response, "Veff")
         self.assertContains(response, "Verificação e ajuste prévio")
         self.assertContains(response, "Padrões utilizados e rastreabilidade")
+
+    def test_previa_reflete_quantidade_real_de_leituras_e_local_de_execucao(self):
+        from datetime import date
+        from calibracao.trena_models import TrenaPonto, TrenaLeitura
+
+        self.client.force_login(self.admin_user)
+        self.instrumento.local_instalacao = "Endereço de faturamento"
+        self.instrumento.save(update_fields=("local_instalacao",))
+        calibracao = CalibracaoTrena.objects.create(
+            instrumento=self.instrumento,
+            data_calibracao=date(2026, 1, 1),
+            tipo="fita_digital",
+            unidade="mm",
+            capacidade=10000,
+            faixa_inicial=0,
+            faixa_final=10000,
+            resolucao="0.01",
+            local_calibracao="Cliente — Rua da Execução, 10",
+            modelo_calculo="fita_digital_v1",
+        )
+        ponto = TrenaPonto.objects.create(calibracao=calibracao, ordem=1, nominal=5000, referencia=5000)
+        TrenaLeitura.objects.create(ponto=ponto, ordem=1, valor="5000.10")
+        TrenaLeitura.objects.create(ponto=ponto, ordem=2, valor="5000.12")
+        response = self.client.get(f"/admin/calibracao/calibracaotrena/{calibracao.pk}/memoria/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Cliente — Rua da Execução, 10")
+        self.assertContains(response, "Endereço de faturamento")
+        self.assertContains(response, "2 leituras em cada ponto")
+        self.assertNotContains(response, "A calibração foi realizada mediante três leituras em cada ponto")
+        self.assertNotContains(response, "fator de abrangência <i>k</i> = 2,00")

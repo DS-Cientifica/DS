@@ -14,6 +14,79 @@ from calibracao.trena_models import CalibracaoTrena
 from .trena_pendencias import pendencias_rascunho
 from .trena_rascunho import calcular_ponto_indicacao
 from .trena_calculation import calcular_orcamento_ponto, MODELO_TRENA_VERSAO
+from .trena_calculation import avaliar_conformidade_limites
+
+
+def resumo_pontos_aprovacao(calibracao):
+    """Resumo somente de dados já registrados, para eliminar redigitação."""
+    itens = []
+    for ponto in calibracao.pontos.order_by("ordem"):
+        try:
+            medicao = calcular_ponto_indicacao(ponto)
+        except ValidationError:
+            medicao = None
+        try:
+            orcamento = calcular_orcamento_ponto(ponto, ponto.fator_abrangencia) if ponto.fator_abrangencia is not None else None
+        except (ValidationError, ValueError, ArithmeticError):
+            orcamento = None
+        erro = medicao.get("erro") if medicao else None
+        incerteza = orcamento.get("expandida") if orcamento else ponto.incerteza_expandida
+        conformidade = avaliar_conformidade_limites(
+            erro, calibracao.limite_inferior, calibracao.limite_superior,
+            calibracao.regra_decisao, incerteza=incerteza,
+            banda=calibracao.banda_guarda,
+            regra_aprovada=calibracao.regra_decisao_aprovada,
+        ) if erro is not None else "nao_avaliado"
+        itens.append({
+            "ponto": ponto,
+            "referencia": ponto.referencia,
+            "resultado": erro,
+            "incerteza": incerteza,
+            "fator": orcamento.get("fator") if orcamento else ponto.fator_abrangencia,
+            "veff": ponto.graus_liberdade_efetivos,
+            "tolerancia": (calibracao.limite_inferior, calibracao.limite_superior) if calibracao.regra_decisao != "sem_avaliacao" else None,
+            "conformidade": conformidade,
+            "orcamento": orcamento,
+        })
+    return itens
+
+
+def pendencias_agrupadas(pendencias):
+    """Agrupa mensagens por causa, sem esconder a pendência por ponto."""
+    grupos = []
+    por_chave = {}
+    for texto in pendencias:
+        if texto.startswith("Ponto ") and ":" in texto:
+            prefixo, detalhe = texto.split(":", 1)
+            chave = detalhe.strip()
+            item = por_chave.get(chave)
+            if item is None:
+                item = {"texto": chave, "pontos": []}
+                por_chave[chave] = item
+                grupos.append(item)
+            item["pontos"].append(prefixo.replace("Ponto ", ""))
+        else:
+            grupos.append({"texto": texto, "pontos": []})
+    return grupos
+
+
+def analise_tecnica_automatica(calibracao, itens):
+    pontos = len(itens)
+    modelo = calibracao.get_modelo_calculo_display() or "modelo registrado"
+    return f"Método/modelo: {modelo}. Foram registrados {pontos} ponto(s); os resultados e o sinal do erro foram calculados a partir das leituras preservadas."
+
+
+def justificativa_incerteza_automatica(calibracao, itens):
+    if not itens or any(not item["orcamento"] for item in itens):
+        return ""
+    fatores = sorted({str(item["fator"]) for item in itens if item["fator"] is not None})
+    fontes = sum(item["ponto"].fontes_incerteza.count() for item in itens)
+    config = getattr(calibracao, "configuracao_padrao", None)
+    prob = getattr(config, "probabilidade_abrangencia", "") if config else ""
+    texto = f"Orçamento composto com {fontes} fonte(s) registrada(s) nos pontos; fator(es) k: {', '.join(fatores)}."
+    if prob:
+        texto += f" Probabilidade declarada na configuração aprovada: {prob}."
+    return texto
 
 
 def exigir_aprovador(usuario):

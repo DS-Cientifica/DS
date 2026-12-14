@@ -9,7 +9,7 @@ from django.http import FileResponse, Http404
 from django.urls import path, reverse
 from django.forms.models import BaseInlineFormSet
 from django.utils.html import format_html, format_html_join
-from .trena_models import CalibracaoTrena, TrenaPonto, TrenaLeitura, TrenaPadrao, TrenaIncertezaFonte, TrenaCorrelacao
+from .trena_models import CalibracaoTrena, TrenaPonto, TrenaLeitura, TrenaPadrao, TrenaIncertezaFonte, TrenaCorrelacao, TrenaConfiguracaoPadrao
 from .models import _formatar_decimal_por_resolucao, OrdemServico, Instrumento, ResponsavelCertificado
 from .services.trena_rascunho import adicionar_pontos_sugeridos, calcular_ponto_indicacao
 from .services.trena_padroes import registrar_padrao, sincronizar_fonte_padrao, selecionar_incerteza_padrao, revisar_rastreabilidade
@@ -17,8 +17,11 @@ from .services.trena_pendencias import pendencias_rascunho
 from .services.trena_calculation import calcular_orcamento_ponto, graus_liberdade_welch_satterthwaite
 from .services.trena_fluxo import solicitar_revisao, rejeitar, assinar_a1, publicar_assinado
 from .company import EMPRESA_CERTIFICADO
-from .services.trena_emissao import aprovar_oficial, preparar_emissao_oficial, pendencias_emissao, pdf_oficial_integro
+from .services.trena_emissao import (aprovar_oficial, preparar_emissao_oficial, pendencias_emissao,
+    pdf_oficial_integro, resumo_pontos_aprovacao, pendencias_agrupadas,
+    analise_tecnica_automatica, justificativa_incerteza_automatica)
 from .services.trena_pdf import gerar_pdf_oficial
+from .services.trena_configuracao import aprovar_configuracao, criar_nova_versao, vincular_configuracao
 
 
 def _oficial_aprovado(obj):
@@ -78,6 +81,38 @@ def _casas_decimais_origem(valor, padrao=3):
         return max(0, min(12, -decimal_value.as_tuple().exponent))
     except (InvalidOperation, TypeError, ValueError):
         return padrao
+
+
+def _texto_quantidade_leituras(resultados):
+    """Descreve a série realmente registrada, sem assumir três leituras."""
+    quantidades = [len(item.get("leituras_formatadas") or []) for item in resultados]
+    quantidades = [quantidade for quantidade in quantidades if quantidade]
+    if not quantidades:
+        return "A série de leituras não foi registrada."
+    if len(set(quantidades)) == 1:
+        quantidade = quantidades[0]
+        substantivo = "leitura" if quantidade == 1 else "leituras"
+        return f"A calibração foi realizada mediante {quantidade} {substantivo} em cada ponto de calibração, conforme os dados registrados."
+    return "A calibração foi realizada com quantidade variável de leituras por ponto, conforme os dados registrados."
+
+
+def _texto_incerteza(resultados):
+    """Gera uma declaração somente com parâmetros efetivamente calculados."""
+    orcamentos = [item.get("orcamento") for item in resultados if item.get("orcamento")]
+    if not orcamentos:
+        return "A incerteza expandida não foi calculada: orçamento de incerteza incompleto ou pendente de validação técnica."
+    fatores = {str(item.get("fator")) for item in orcamentos if item.get("fator") is not None}
+    veffs = {str(item.get("veff")) for item in orcamentos if item.get("veff") is not None}
+    partes = ["A incerteza expandida foi calculada a partir da incerteza padrão combinada e do fator de abrangência registrado para cada ponto."]
+    if len(fatores) == 1:
+        partes.append(f"Fator(es) k registrado(s): {next(iter(fatores))}.")
+    else:
+        partes.append("Os fatores k podem variar entre os pontos e estão apresentados na tabela.")
+    if len(veffs) == 1 and veffs:
+        partes.append(f"Graus de liberdade efetivos: {next(iter(veffs))}.")
+    else:
+        partes.append("Os graus de liberdade efetivos, quando calculados, estão apresentados por ponto.")
+    return " ".join(partes)
 
 
 def _veff_preliminar(ponto):
@@ -413,12 +448,17 @@ class TrenaRascunhoForm(forms.ModelForm):
             ordens = (ordens | OrdemServico.objects.filter(numero=self.instance.ordem_servico)).distinct()
             self.initial.setdefault("ordem_servico_selecionada", OrdemServico.objects.filter(numero=self.instance.ordem_servico).values_list("pk", flat=True).first())
         self.fields["ordem_servico_selecionada"].queryset = ordens
-        self.fields["origem_certificado"].required = False
-        self.initial.setdefault("origem_certificado", self.instance.origem_certificado or "emitido_ds")
-        self.fields["casas_decimais_padrao"].required = False
-        self.initial.setdefault("casas_decimais_padrao", self.instance.casas_decimais_padrao or 3)
-        self.fields["regra_decisao"].required = False
-        self.initial.setdefault("regra_decisao", self.instance.regra_decisao or "sem_avaliacao")
+        # Campos de modelo tornam-se somente leitura após a aprovação oficial;
+        # nesse caso o Django não os inclui no formulário editável.
+        if "origem_certificado" in self.fields:
+            self.fields["origem_certificado"].required = False
+            self.initial.setdefault("origem_certificado", self.instance.origem_certificado or "emitido_ds")
+        if "casas_decimais_padrao" in self.fields:
+            self.fields["casas_decimais_padrao"].required = False
+            self.initial.setdefault("casas_decimais_padrao", self.instance.casas_decimais_padrao or 3)
+        if "regra_decisao" in self.fields:
+            self.fields["regra_decisao"].required = False
+            self.initial.setdefault("regra_decisao", self.instance.regra_decisao or "sem_avaliacao")
         from certificados.models import EtiquetaCalibracaoQR
         disponiveis = EtiquetaCalibracaoQR.objects.filter(status=EtiquetaCalibracaoQR.Status.DISPONIVEL).order_by("codigo")
         if self.instance and self.instance.etiqueta_qr_id:
@@ -572,7 +612,7 @@ class TrenaPadraoInline(InlineEmissaoProtegida, admin.TabularInline):
 class TrenaAprovacaoOficialForm(forms.Form):
     justificativa = forms.CharField(label="Análise técnica do método, pontos e resultados", widget=forms.Textarea(attrs={"rows": 4}), min_length=10,
         help_text="Documente a adequação do método executado, modelo e sinal do erro, pontos, rastreabilidade e desvios autorizados, quando existentes.")
-    probabilidade = forms.CharField(label="Probabilidade de abrangência", max_length=80, help_text="Informe a probabilidade justificada no orçamento; por exemplo, aproximadamente 95%.")
+    probabilidade = forms.CharField(label="Probabilidade de abrangência", max_length=80, help_text="Informe a probabilidade justificada no orçamento (por exemplo, aproximadamente 95%). Este campo é a probabilidade, não o fator k; registre k separadamente na justificativa do orçamento.")
     justificativa_incerteza = forms.CharField(label="Base do orçamento e do fator k", widget=forms.Textarea(attrs={"rows": 4}), min_length=10,
         help_text="Justifique distribuição, graus de liberdade, fator k e tratamento de resolução, repetitividade, padrão, temperatura, tração, alinhamento e demais influências aplicáveis. Este texto integra o certificado.")
     confirmado = forms.BooleanField(label="Revisei os registros e aprovo tecnicamente o método, resultados, orçamento completo e regra de decisão aplicável para emissão oficial.")
@@ -585,10 +625,10 @@ class TrenaAdmin(admin.ModelAdmin):
     class Media:
         js = ("js/trena_admin_experimental.js", "js/calibracao_trena.js")
         css = {"all": ("css/trena_admin.css",)}
-    list_display = ("instrumento", "data_calibracao", "tipo", "capacidade", "unidade", "status", "certificado_numero")
+    list_display = ("instrumento", "data_calibracao", "tipo", "capacidade", "unidade", "status", "certificado_numero", "imprimir_certificado")
     list_filter = ("status", "tipo", "unidade")
     autocomplete_fields = ("instrumento", "procedimento", "responsavel_tecnico_ref", "tecnico_executante_ref")
-    readonly_fields = ("pendencias", "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "motivo_rejeicao", "certificado_numero", "certificado_pdf", "data_emissao", "validacao_metrologica_aprovada", "modelo_calculo_versao", "modelo_calculo_snapshot", "criado_por", "criado_em", "atualizado_em")
+    readonly_fields = ("pendencias", "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "motivo_rejeicao", "certificado_numero", "certificado_pdf", "data_emissao", "validacao_metrologica_aprovada", "modelo_calculo_versao", "modelo_calculo_snapshot", "configuracao_padrao", "criado_por", "criado_em", "atualizado_em")
     inlines = (TrenaPadraoInline, PontoInline)
     actions = ("gerar_pontos_sugeridos", "enviar_para_revisao", "abrir_emissao_oficial")
     fieldsets = (
@@ -599,7 +639,7 @@ class TrenaAdmin(admin.ModelAdmin):
         ("Verificação e ajuste prévio", {"classes": ("trena-section", "trena-ajuste"), "description": "Registre o que foi efetivamente observado antes e depois do ajuste. O sistema não preenche esta informação automaticamente.", "fields": TrenaRascunhoForm.AJUSTE}),
         ("Critério de aceitação", {"classes": ("trena-section", "trena-criterio"), "fields": ("regra_decisao", "limite_inferior", "limite_superior", "banda_guarda", "criterio_origem", "criterio_revisao", "criterio_aceite_cliente", "regra_decisao_aprovada")}),
         ("Certificado - Responsáveis e Observações", {"classes": ("trena-section", "trena-certificado"), "fields": ("responsavel_tecnico_ref", "tecnico_executante_ref", "funcao_signatario", "resultado_final_status", "resultado_final", "observacoes_certificado")}),
-        ("Fluxo e registros", {"classes": ("trena-section", "trena-fluxo"), "fields": ("status", "pendencias", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
+        ("Fluxo e registros", {"classes": ("trena-section", "trena-fluxo"), "fields": ("status", "pendencias", "configuracao_padrao", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
     )
 
     def get_changeform_initial_data(self, request):
@@ -651,7 +691,12 @@ class TrenaAdmin(admin.ModelAdmin):
         obj = get_object_or_404(self.get_queryset(request), pk=object_id)
         if not self.has_view_or_change_permission(request, obj):
             raise PermissionDenied
-        form = TrenaAprovacaoOficialForm(request.POST if request.method == "POST" else None)
+        itens_aprovacao = resumo_pontos_aprovacao(obj)
+        analise_auto = analise_tecnica_automatica(obj, itens_aprovacao)
+        incerteza_auto = justificativa_incerteza_automatica(obj, itens_aprovacao)
+        probabilidade_auto = getattr(obj.configuracao_padrao, "probabilidade_abrangencia", "") if obj.configuracao_padrao_id else ""
+        form_kwargs = {"initial": {"justificativa": analise_auto, "probabilidade": probabilidade_auto, "justificativa_incerteza": incerteza_auto}}
+        form = TrenaAprovacaoOficialForm(request.POST if request.method == "POST" else None, **form_kwargs)
         if request.method == "POST":
             if not self.has_change_permission(request, obj):
                 raise PermissionDenied
@@ -678,13 +723,27 @@ class TrenaAdmin(admin.ModelAdmin):
                 assinatura = assinatura_atual_para_pdf(obj, pdf_oficial_integro(obj))
             except ValidationError as exc:
                 erro_integridade = " ".join(exc.messages)
+        pendencias_atuais = pendencias_emissao(obj) if not oficial else []
+        grupos_pendencias = pendencias_agrupadas(pendencias_atuais)
+        por_ordem = {str(p.ordem): p for p in obj.pontos.order_by("ordem")}
+        for grupo in grupos_pendencias:
+            grupo["ponto_links"] = [
+                {"numero": numero, "url": reverse("admin:calibracao_trenaponto_change", args=(por_ordem[numero].pk,))}
+                for numero in grupo.get("pontos", []) if numero in por_ordem
+            ]
         return render(request, "admin/calibracao/calibracaotrena/emissao_oficial.html", {
             **self.admin_site.each_context(request), "original": obj, "opts": self.model._meta,
             "title": "Emissão oficial do certificado de trena", "form": form,
-            "pendencias": pendencias_emissao(obj) if not oficial else [], "oficial": oficial,
+            "pendencias": pendencias_atuais,
+            "pendencias_grupadas": grupos_pendencias,
+            "oficial": oficial,
             "assinatura": assinatura, "erro_integridade": erro_integridade,
             "certificado": certificado_publico_da_calibracao(obj),
             "pontos": obj.pontos.order_by("ordem"),
+            "resumo_aprovacao": itens_aprovacao,
+            "analise_automatica": analise_auto,
+            "incerteza_automatica": incerteza_auto,
+            "probabilidade_automatica": probabilidade_auto,
             "pode_aprovar": request.user.has_perm("calibracao.aprovar_calibracaotrena"),
             "pode_publicar": request.user.has_perm("certificados.add_certificadocalibracao"),
         })
@@ -820,6 +879,11 @@ class TrenaAdmin(admin.ModelAdmin):
                     "correcao": _formatar_resultado_trena(resumo["correcao"], obj.resolucao),
                 }
             veff = _veff_preliminar(ponto)
+            leituras_brutas = list(ponto.leituras.order_by("ordem").values_list("valor", flat=True))
+            leituras_formatadas = [
+                _formatar_numero_trena(valor, obj.casas_decimais_padrao)
+                for valor in leituras_brutas
+            ]
             resultados.append({
                 "ponto": ponto,
                 "resumo": resumo,
@@ -827,12 +891,10 @@ class TrenaAdmin(admin.ModelAdmin):
                 "orcamento": orcamento,
                 "nominal_formatado": _formatar_resultado_trena(ponto.nominal, obj.resolucao),
                 "referencia_formatada": _formatar_numero_trena(ponto.referencia, obj.casas_decimais_padrao),
-                "leituras_formatadas": [
-                    _formatar_numero_trena(valor, obj.casas_decimais_padrao)
-                    for valor in (
-                        (resumo or {}).get("leituras_corrigidas")
-                        or ponto.leituras.order_by("ordem").values_list("valor", flat=True)
-                    )
+                "leituras_formatadas": leituras_formatadas,
+                "leituras_colunas": [
+                    {"rotulo": f"{indice}ª leitura", "valor": valor}
+                    for indice, valor in enumerate(leituras_formatadas, start=1)
                 ],
                 "incerteza_formatada": _formatar_numero_trena(
                     orcamento["expandida"],
@@ -847,6 +909,12 @@ class TrenaAdmin(admin.ModelAdmin):
                     _casas_decimais_origem(ponto.graus_liberdade_efetivos, 2),
                 ) if isinstance(veff, (Decimal, int, float)) else (veff or "—"),
             })
+        max_repeticoes = max((len(item["leituras_colunas"]) for item in resultados), default=1)
+        for item in resultados:
+            item["leituras_colunas"] += [
+                {"rotulo": f"{indice}ª leitura", "valor": "—"}
+                for indice in range(len(item["leituras_colunas"]) + 1, max_repeticoes + 1)
+            ]
         cliente = obj.instrumento.cliente
         responsavel_proposta = None
         if (obj.ordem_servico or "").strip():
@@ -895,7 +963,11 @@ class TrenaAdmin(admin.ModelAdmin):
             "faixa_indicacao": f"0 a {_formatar_resultado_trena(obj.capacidade, obj.resolucao)} {obj.unidade}",
             "faixa_utilizacao": f"{_formatar_resultado_trena(obj.faixa_inicial, obj.resolucao)} a {_formatar_resultado_trena(obj.faixa_final, obj.resolucao)} {obj.unidade}",
             "valor_divisao": f"{_formatar_resultado_trena(obj.resolucao, obj.resolucao)} {obj.unidade}" if obj.resolucao is not None else "Não informado",
-            "local_calibracao": getattr(obj.instrumento, "local_instalacao", "") or "Não informado",
+            "local_calibracao": obj.local_calibracao or "Não informado",
+            "local_instalacao": getattr(obj.instrumento, "local_instalacao", "") or "Não informado",
+            "max_repeticoes": max_repeticoes,
+            "declaracao_leituras": _texto_quantidade_leituras(resultados),
+            "declaracao_incerteza": _texto_incerteza(resultados),
             "condicoes": condicoes,
             "criterio_display": obj.get_regra_decisao_display(),
             "procedimento_codigo": getattr(obj.procedimento, "codigo", "") or "Não informado",
@@ -954,6 +1026,8 @@ class TrenaAdmin(admin.ModelAdmin):
         if not obj.pk:
             obj.criado_por = request.user
         super().save_model(request, obj, form, change)
+        if obj.status == CalibracaoTrena.Status.RASCUNHO and not obj.configuracao_padrao_id:
+            vincular_configuracao(obj)
 
     def save_formset(self, request, form, formset, change):
         if formset.model is TrenaPadrao:
@@ -970,6 +1044,13 @@ class TrenaAdmin(admin.ModelAdmin):
         if not obj or not obj.certificado_pdf:
             return "—"
         return format_html('<a href="{}">Baixar PDF interno</a>', reverse("admin:calibracao_calibracaotrena_pdf", args=[obj.pk]))
+
+    @admin.display(description="Imprimir certificado")
+    def imprimir_certificado(self, obj):
+        if not obj or not obj.pk:
+            return "—"
+        url = reverse("admin:calibracao_calibracaotrena_pdf_oficial", args=[obj.pk])
+        return format_html('<a href="{}" target="_blank" rel="noopener">Imprimir / visualizar</a>', url)
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -1058,6 +1139,56 @@ class TrenaPadraoAdmin(admin.ModelAdmin):
         obj.identificacao_historica = registro.identificacao_historica
         obj._state.adding = False
         obj._state.db = registro._state.db
+
+
+@admin.register(TrenaConfiguracaoPadrao)
+class TrenaConfiguracaoPadraoAdmin(admin.ModelAdmin):
+    list_display = ("padrao", "tipo", "unidade", "faixa_inicial", "faixa_final", "versao", "status", "aprovado_por", "aprovado_em")
+    list_filter = ("status", "tipo", "unidade")
+    search_fields = ("padrao__codigo", "padrao__descricao", "procedimento__codigo", "procedimento__titulo")
+    autocomplete_fields = ("padrao", "procedimento", "versao_anterior")
+    readonly_fields = ("versao", "status", "aprovado_por", "aprovado_em", "versao_anterior", "criado_em", "atualizado_em")
+    actions = ("enviar_para_revisao", "aprovar_selecionadas", "criar_versao_selecionadas")
+    fieldsets = (
+        ("Aplicabilidade", {"fields": ("tipo", "unidade", "faixa_inicial", "faixa_final", "procedimento", "padrao")}),
+        ("Dados aprováveis", {"fields": ("correcoes", "incertezas", "regra_calculo", "probabilidade_abrangencia", "regra_decisao", "limite_inferior", "limite_superior", "banda_guarda", "criterio_origem", "justificativa")}),
+        ("Controle de versão", {"fields": ("versao", "status", "versao_anterior", "aprovado_por", "aprovado_em", "criado_em", "atualizado_em")}),
+    )
+
+    def get_readonly_fields(self, request, obj=None):
+        campos = set(super().get_readonly_fields(request, obj))
+        if obj and obj.status == "aprovada":
+            campos.update(f.name for f in self.model._meta.fields)
+        return tuple(campos)
+
+    @admin.action(description="Enviar configurações para revisão")
+    def enviar_para_revisao(self, request, queryset):
+        atualizadas = queryset.filter(status="rascunho").update(status="em_revisao")
+        self.message_user(request, f"{atualizadas} configuração(ões) enviada(s) para revisão.")
+
+    @admin.action(description="Aprovar e ativar configurações selecionadas")
+    def aprovar_selecionadas(self, request, queryset):
+        total = 0
+        for item in queryset.filter(status="em_revisao"):
+            try:
+                aprovar_configuracao(item, usuario=request.user)
+                total += 1
+            except (ValidationError, PermissionDenied) as exc:
+                self.message_user(request, f"{item}: {exc}", level=messages.ERROR)
+        if total:
+            self.message_user(request, f"{total} configuração(ões) aprovada(s) e disponível(is) para novas calibrações.", level=messages.SUCCESS)
+
+    @admin.action(description="Criar nova versão sem sobrescrever a anterior")
+    def criar_versao_selecionadas(self, request, queryset):
+        total = 0
+        for item in queryset.filter(status="aprovada"):
+            try:
+                criar_nova_versao(item, usuario=request.user)
+                total += 1
+            except (ValidationError, PermissionDenied) as exc:
+                self.message_user(request, f"{item}: {exc}", level=messages.ERROR)
+        if total:
+            self.message_user(request, f"{total} nova(s) versão(ões) criada(s) em rascunho. A versão anterior foi preservada.", level=messages.SUCCESS)
 
 
 # Cadastro experimental somente mediante ativação explícita de ambiente.

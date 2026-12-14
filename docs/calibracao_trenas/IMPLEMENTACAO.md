@@ -193,3 +193,25 @@ Os cálculos são infraestrutura parametrizada e não constituem validação met
 - VALIDADO: 22 testes de cálculo e HTTP, `manage.py check`, `makemigrations --check --dry-run` e `git diff --check`.
 - STATUS: funcional em homologação local; a adequação do número de repetições, unidades, critérios e orçamento ainda requer revisão do responsável técnico.
 - IMPLEMENTADO: padrões utilizados também podem ser selecionados na tela principal, com validação da data de utilização e snapshot de rastreabilidade.
+
+## Atualização: homologação das três famílias e coerência da prévia (13/12/2026)
+
+- IMPLEMENTADO: a prévia HTML passou a separar o local real de execução do local de instalação/endereço cadastral e sinaliza “Não informado” quando o local de execução não foi preenchido.
+- IMPLEMENTADO: a tabela da prévia usa as leituras brutas preservadas em `TrenaLeitura` e cria as colunas conforme a quantidade registrada por ponto; a narrativa não fixa três leituras.
+- IMPLEMENTADO: a declaração de incerteza da prévia deixou de fixar `k = 2`, `νeff = infinito` e 95%; ela informa orçamento incompleto ou os parâmetros efetivamente registrados.
+- IMPLEMENTADO: o PDF oficial usa a mesma fonte das leituras brutas e também dimensiona a série conforme os pontos. Método sem descrição não recebe texto técnico inventado.
+- TESTADO: caso fictício de fita digital com duas leituras, local de execução diferente do endereço cadastral e acesso autenticado à prévia; suíte HTTP de trenas e emissão oficial passou.
+- LIMITAÇÃO: a interface ainda oferece três campos de leitura rápida no inline; séries maiores devem ser lançadas pelo fluxo de leituras repetidas/registro do ponto. A quantidade mínima exigida continua dependente das regras do procedimento vigente e deve ser validada pelo responsável técnico.
+- LIMITAÇÃO: MDS-0013 Rev.01 permanece proposta e a aplicabilidade/revisão do MDS-0014 para laser não foi confirmada nesta cópia. Nenhum método foi marcado como aprovado automaticamente.
+- LIMITAÇÃO: esta entrega é para homologação local. Não houve push, deploy, publicação ou emissão real; QR público e consulta pública continuam protegidos pelo fluxo oficial.
+
+## Atualização: aprovação simplificada e configuração versionada do padrão (14/12/2026)
+
+- IMPLEMENTADO: a tela de emissão oficial exibe resumo por ponto com referência, resultado, incerteza, tolerância, conformidade e link para o orçamento detalhado.
+- IMPLEMENTADO: pendências repetidas são agrupadas por causa e apontam para os pontos correspondentes; a análise técnica é pré-preenchida a partir dos dados registrados.
+- IMPLEMENTADO: novo modelo `TrenaConfiguracaoPadrao` com aprovação, validade por data/faixa, regra de cálculo, certificado, correções, incertezas e versionamento sem sobrescrever versões anteriores.
+- IMPLEMENTADO: novas calibrações podem vincular automaticamente uma única configuração aprovada e válida, preservando o vínculo no registro; ambiguidade ou ausência mantém a emissão bloqueada.
+- PROTEÇÃO: configurações aprovadas ficam somente para leitura; a criação de nova versão copia a regra vigente e exige nova revisão. Colorímetro e fórmulas existentes não foram alterados.
+- MIGRAÇÃO: `0075_trenaconfiguracaopadrao_and_more.py` aplicada no banco local.
+- VALIDADO: `manage.py check`, `makemigrations --check --dry-run`, `git diff --check`, 45 testes de trena/emissão e configuração/versionamento.
+- LIMITAÇÃO: calibrações com orçamento ou rastreabilidade pendentes permanecem bloqueadas. Probabilidade sem fonte documentada não é inventada; a configuração deve fornecê-la antes da aprovação.

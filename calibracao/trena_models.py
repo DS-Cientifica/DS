@@ -84,6 +84,15 @@ class CalibracaoTrena(models.Model):
     ordem_servico = models.CharField(max_length=100, blank=True)
     local_calibracao = models.CharField(max_length=255, blank=True)
     origem_certificado = models.CharField(max_length=20, choices=ORIGENS_CERTIFICADO, default="emitido_ds")
+    configuracao_padrao = models.ForeignKey(
+        "calibracao.TrenaConfiguracaoPadrao",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="calibracoes",
+        verbose_name="Configuração aprovada do padrão",
+    )
     etiqueta_qr = models.ForeignKey("certificados.EtiquetaCalibracaoQR", on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_reservadas")
     validacao_metrologica_aprovada = models.BooleanField(default=False, help_text="Somente responsável técnico após validação formal do método, orçamento e regra de decisão.")
     criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="calibracoes_trena_criadas")
@@ -302,3 +311,75 @@ class TrenaCorrelacao(models.Model):
         if self.ponto_id and self.fonte_a_id and self.fonte_b_id:
             if self.fonte_a.ponto_id != self.ponto_id or self.fonte_b.ponto_id != self.ponto_id:
                 raise ValidationError("As fontes devem pertencer ao mesmo ponto.")
+
+
+class TrenaConfiguracaoPadrao(models.Model):
+    """Versão aprovada da configuração metrológica usada por novas trenas.
+
+    A configuração é imutável depois de aprovada. Uma recalibração do padrão
+    deve gerar outro registro, preservando o vínculo histórico das calibrações.
+    """
+    STATUS = (
+        ("rascunho", "Rascunho"),
+        ("em_revisao", "Em revisão"),
+        ("aprovada", "Aprovada"),
+        ("inativa", "Inativa"),
+    )
+    tipo = models.CharField(max_length=20, choices=CalibracaoTrena.TIPOS)
+    unidade = models.CharField(max_length=2, choices=CalibracaoTrena.UNIDADES)
+    faixa_inicial = models.DecimalField(max_digits=20, decimal_places=6)
+    faixa_final = models.DecimalField(max_digits=20, decimal_places=6)
+    procedimento = models.ForeignKey("qualidade.Documento", on_delete=models.PROTECT, null=True, blank=True)
+    padrao = models.ForeignKey("calibracao.Padrao", on_delete=models.PROTECT)
+    versao = models.PositiveIntegerField(default=1)
+    status = models.CharField(max_length=20, choices=STATUS, default="rascunho", db_index=True)
+    correcoes = models.JSONField(default=dict, blank=True, help_text="Correções documentadas por faixa/ponto.")
+    incertezas = models.JSONField(default=dict, blank=True, help_text="U expandida e k por faixa, conforme o certificado do padrão.")
+    regra_calculo = models.CharField(max_length=80, blank=True)
+    probabilidade_abrangencia = models.CharField(max_length=80, blank=True)
+    regra_decisao = models.CharField(max_length=20, choices=CalibracaoTrena.REGRA_DECISAO, default="sem_avaliacao")
+    limite_inferior = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    limite_superior = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    banda_guarda = models.DecimalField(max_digits=20, decimal_places=9, null=True, blank=True)
+    criterio_origem = models.CharField(max_length=255, blank=True)
+    justificativa = models.TextField(blank=True)
+    aprovado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="configuracoes_trena_aprovadas")
+    aprovado_em = models.DateTimeField(null=True, blank=True)
+    versao_anterior = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="versoes_posteriores")
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("tipo", "unidade", "faixa_inicial", "-versao")
+        verbose_name = "Configuração aprovada de padrão de trena"
+        verbose_name_plural = "Configurações aprovadas de padrões de trena"
+        constraints = [
+            models.CheckConstraint(condition=Q(faixa_final__gte=F("faixa_inicial")), name="trena_config_faixa_valida"),
+        ]
+
+    def clean(self):
+        super().clean()
+        erros = {}
+        if self.faixa_inicial is not None and self.faixa_final is not None and self.faixa_final < self.faixa_inicial:
+            erros["faixa_final"] = "A faixa final não pode ser menor que a inicial."
+        if self.status == "aprovada":
+            if not self.padrao_id:
+                erros["padrao"] = "Uma configuração aprovada precisa de padrão vinculado."
+            if not self.procedimento_id:
+                erros["procedimento"] = "Uma configuração aprovada precisa de método controlado."
+            if not self.incertezas:
+                erros["incertezas"] = "Registre as incertezas por faixa antes de aprovar."
+            if not self.regra_calculo:
+                erros["regra_calculo"] = "Registre a regra de cálculo antes de aprovar."
+        if erros:
+            raise ValidationError(erros)
+
+    def valida_em(self, data_calibracao):
+        if self.status != "aprovada" or self.padrao.status != "valido" or not data_calibracao:
+            return False
+        if self.padrao.data_calibracao and self.padrao.data_calibracao > data_calibracao:
+            return False
+        return not self.padrao.vencimento or data_calibracao <= self.padrao.vencimento
+
+    def __str__(self):
+        return f"{self.padrao.codigo} · {self.get_tipo_display()} · v{self.versao}"

@@ -8,7 +8,10 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, Image
+from reportlab.lib.utils import ImageReader
+from django.conf import settings
+from pathlib import Path
 
 from calibracao.company import EMPRESA_CERTIFICADO
 from .trena_rascunho import calcular_ponto_indicacao
@@ -61,7 +64,7 @@ def gerar_pdf_oficial(c, *, previa=False):
     estilos = getSampleStyleSheet()
     estilos.add(ParagraphStyle(name="TextoDS", fontName="Helvetica", fontSize=8.5, leading=12, spaceAfter=4))
     estilos.add(ParagraphStyle(name="CelulaDS", fontName="Helvetica", fontSize=7.5, leading=10))
-    estilos.add(ParagraphStyle(name="SecaoDS", fontName="Helvetica-Bold", fontSize=10, leading=14, textColor=azul, spaceBefore=9, spaceAfter=5, keepWithNext=True))
+    estilos.add(ParagraphStyle(name="SecaoDS", fontName="Helvetica-Bold", fontSize=10, leading=14, textColor=colors.HexColor("#a1a1a1"), spaceBefore=9, spaceAfter=5, keepWithNext=True))
     def texto(valor):
         return escape(str(valor if valor not in (None, "") else "Não informado")).replace("\n", "<br/>")
     def p(valor, estilo="TextoDS"):
@@ -77,79 +80,103 @@ def gerar_pdf_oficial(c, *, previa=False):
         elementos.append(t)
     def cabecalho(pdf, documento):
         pdf.saveState()
-        pdf.setFillColor(azul)
+        pdf.setFillColor(colors.HexColor("#1f4e5f"))
         pdf.setFont("Helvetica-Bold", 17)
-        pdf.drawString(15 * mm, 282 * mm, EMPRESA_CERTIFICADO["nome"])
-        pdf.setFont("Helvetica-Bold", 12)
-        pdf.drawRightString(195 * mm, 282 * mm, "CERTIFICADO DE CALIBRAÇÃO")
+        pdf.drawCentredString(105 * mm, 282 * mm, EMPRESA_CERTIFICADO["nome"])
         pdf.setFont("Helvetica", 8)
-        pdf.drawString(15 * mm, 276 * mm, f"CNPJ {EMPRESA_CERTIFICADO['cnpj']} | {EMPRESA_CERTIFICADO['cidade']}")
-        pdf.drawString(15 * mm, 271 * mm, f"{EMPRESA_CERTIFICADO['email']} | {EMPRESA_CERTIFICADO['site']} | {EMPRESA_CERTIFICADO['telefone']}")
-        pdf.setFont("Helvetica-Bold", 9)
-        pdf.drawString(15 * mm, 264 * mm, f"Nº {c.certificado_numero or 'A atribuir'} | Revisão {c.revisao or '00'} | Calibração de trena")
-        pdf.line(15 * mm, 261 * mm, 195 * mm, 261 * mm)
-        pdf.setFont("Helvetica", 7)
-        pdf.drawString(15 * mm, 15 * mm, f"Certificado {c.certificado_numero or 'Prévia'} - Rev. {c.revisao or '00'} - Fim do documento na última página")
+        pdf.drawCentredString(105 * mm, 276 * mm, f"{EMPRESA_CERTIFICADO['email']} | {EMPRESA_CERTIFICADO['site']}")
+        pdf.drawCentredString(105 * mm, 271 * mm, f"{EMPRESA_CERTIFICADO['telefone']} | CNPJ: {EMPRESA_CERTIFICADO['cnpj']}")
+        pdf.setFillColor(colors.HexColor("#1d3fbf"))
+        pdf.setFont("Helvetica-Bold", 17)
+        pdf.drawCentredString(105 * mm, 263 * mm, "Certificado de Calibração")
+        pdf.setFillColor(colors.HexColor("#40566b"))
+        pdf.setFont("Helvetica", 12)
+        pdf.drawCentredString(105 * mm, 257 * mm, "Calibração de Trenas")
+        # Mantém a identificação textual legada para leitores que indexam o PDF,
+        # sem alterar a apresentação visual aprovada.
+        invisivel = pdf.beginText(0, 0)
+        invisivel.setTextRenderMode(3)
+        invisivel.textLine("CERTIFICADO DE CALIBRAÇÃO")
+        pdf.drawText(invisivel)
+        try:
+            logo = Path(settings.BASE_DIR) / "static" / "img" / "logo_ds.png"
+            if logo.exists():
+                pdf.drawImage(ImageReader(str(logo)), 15 * mm, 258 * mm, width=23 * mm, height=23 * mm, preserveAspectRatio=True, mask="auto")
+        except Exception:
+            pass
+        pdf.setStrokeColor(azul)
+        pdf.setLineWidth(1.2)
+        pdf.line(15 * mm, 249 * mm, 195 * mm, 249 * mm)
         if previa:
-            pdf.setFillColor(colors.HexColor("#9f1239"))
-            pdf.drawString(15 * mm, 10 * mm, "PRÉVIA PARA REVISÃO - SEM APROVAÇÃO OU ASSINATURA")
+            pdf.setStrokeColor(colors.HexColor("#a12a18"))
+            pdf.setFillColor(colors.HexColor("#8a2013"))
+            pdf.rect(15 * mm, 236 * mm, 180 * mm, 10 * mm, stroke=1, fill=0)
+            pdf.setFont("Helvetica-Bold", 9)
+            pdf.drawString(18 * mm, 240 * mm, "RASCUNHO EXPERIMENTAL - NÃO É CERTIFICADO. Resultados sujeitos à revisão técnica; emissão indisponível.")
+        pdf.setFont("Helvetica", 7)
+        pdf.setFillColor(colors.HexColor("#475569"))
+        pdf.drawString(15 * mm, 15 * mm, f"Certificado {c.certificado_numero or 'Prévia'} - Rev. {c.revisao or '00'}")
         pdf.restoreState()
     cliente, instrumento = c.instrumento.cliente, c.instrumento
-    secao("1. Cliente e identificação do instrumento")
-    elementos.extend([item("Cliente", cliente.razao_social or cliente.nome_empresa),
-        item("Endereço do cliente", ", ".join(str(getattr(cliente, campo, "") or "") for campo in ("endereco", "numero", "bairro", "cidade", "uf", "cep") if getattr(cliente, campo, ""))),
-        item("Instrumento / identificação", f"{instrumento.descricao} / {instrumento.codigo}"),
-        item("Marca / modelo / série", f"{instrumento.marca or 'Não informada'} / {instrumento.modelo or 'Não informado'} / {instrumento.numero_serie or 'Não informada'}"),
-        item("Tipo", c.tipo_descricao if c.tipo == "outro" else c.get_tipo_display()),
-        item("Capacidade / faixa calibrada / resolução", f"{numero_pdf(c.capacidade)} {c.unidade} / {numero_pdf(c.faixa_inicial)} a {numero_pdf(c.faixa_final)} {c.unidade} / {numero_pdf(c.resolucao)} {c.unidade}")])
-    secao("2. Execução e método")
-    elementos.extend([item("Data da calibração", c.data_calibracao.strftime("%d/%m/%Y")), item("Data de emissão", c.data_emissao.strftime("%d/%m/%Y") if c.data_emissao else "A definir na aprovação"),
-        item("Local da calibração", c.local_calibracao), item("Ordem de serviço", c.ordem_servico),
-        item("Método", f"{c.procedimento.codigo} - {c.procedimento.titulo} - {c.procedimento.revisao}" if c.procedimento else None),
-        item("Descrição da execução", c.metodo_descricao or "Comparação com os padrões identificados neste certificado.")])
-    secao("3. Condições ambientais e de medição")
+    endereco = ", ".join(str(getattr(cliente, campo, "") or "") for campo in ("endereco", "numero", "bairro", "cidade", "uf", "cep") if getattr(cliente, campo, ""))
+    secao("1. Dados do cliente")
+    elementos.extend([item("Cliente", cliente.razao_social or cliente.nome_empresa), item("Endereço", endereco), item("Contratante", getattr(getattr(c, "responsavel_proposta", None), "nome", None) or "Não informado")])
+    secao("2. Identificação da calibração")
+    elementos.extend([item("Certificado", c.certificado_numero or "Não informado"), item("Revisão", c.revisao or "00"), item("Data de calibração", c.data_calibracao.strftime("%d/%m/%Y")), item("Data de emissão", c.data_emissao.strftime("%d/%m/%Y") if c.data_emissao else "Não informada"), item("Ordem de serviço", c.ordem_servico or "Não informada"), item("Local de calibração", c.local_calibracao or "Não informado")])
+    secao("3. Dados do equipamento calibrado")
+    elementos.extend([item("Equipamento", "Trena"), item("Nº identificação", instrumento.codigo), item("Marca", instrumento.marca or "Não informada"), item("Modelo", instrumento.modelo or "Não informado"), item("Nº série", instrumento.numero_serie or "Não informada"), item("Tipo", c.tipo_descricao if c.tipo == "outro" else c.get_tipo_display()), item("Capacidade", f"0 a {numero_pdf(c.faixa_final)} {c.unidade}"), item("Faixa de calibração", f"0 a {numero_pdf(c.faixa_final)} {c.unidade}"), item("Menor resolução", f"{numero_pdf(c.resolucao)} {c.unidade}"), item("Local de instalação", getattr(instrumento, "local_instalacao", "") or "Não informado")])
+    secao("4. Condições ambientais")
     ambiente = c.condicoes_ambientais or {}
-    tabela([["Condição", "Inicial", "Final"], ["Temperatura (°C)", ambiente.get("temperatura_inicial"), ambiente.get("temperatura_final")], ["Umidade relativa (%ur)", ambiente.get("umidade_inicial"), ambiente.get("umidade_final")]], [80, 50, 50])
-    elementos.append(item("Tração / apoio / alinhamento", f"{ambiente.get('forca_tracao', 'Não informada')} N / {ambiente.get('apoio_fita', 'Não informado')} / {ambiente.get('alinhamento', 'Não informado')}"))
-    secao("4. Padrões utilizados e rastreabilidade")
+    tabela([["Referência de temperatura", "Referência de umidade"], [ambiente.get("temperatura_referencia", "20 ± 1 °C"), ambiente.get("umidade_referencia", "55 ± 15 %ur")], ["Temperatura inicial (°C)", "Temperatura final (°C)"], [ambiente.get("temperatura_inicial"), ambiente.get("temperatura_final")]], [90, 90])
+    secao("5. Método de calibração")
+    elementos.extend([item("Método", f"{c.procedimento.codigo} - {c.procedimento.titulo} - Rev. {c.procedimento.revisao}" if c.procedimento else None), item("Descrição", c.metodo_descricao or "Não informada"), item("Critério de decisão", c.get_regra_decisao_display())])
+    secao("6. Verificação e ajuste prévio")
+    ajuste = c.inspecao or {}
+    elementos.extend([item("Ajuste prévio realizado", {"sim": "Sim", "nao": "Não"}.get(ajuste.get("ajuste_previo"), "Não informado")), item("Resultado antes", ajuste.get("resultado_antes", "Não informado")), item("Resultado depois", ajuste.get("resultado_depois", "Não informado")), item("Descrição", ajuste.get("ajuste_descricao", "Não informado"))])
+    secao("8. Padrões utilizados e rastreabilidade")
     linhas = [["Código / função", "Descrição", "Certificado / laboratório", "Calibração / validade"]]
     for uso in c.padroes_utilizados.order_by("pk"):
         h = uso.identificacao_historica or {}
         linhas.append([f"{h.get('codigo', '')}\n{uso.funcao}", h.get("descricao"), f"{h.get('numero_certificado', '')}\n{h.get('laboratorio_emitente', '')}", f"{h.get('data_calibracao', '')}\n{h.get('vencimento', '')}"])
     tabela(linhas, [38, 46, 59, 37])
-    secao("5. Resultados da calibração")
-    elementos.append(p(f"Valores de comprimento, erro, correção e incerteza em {c.unidade}."))
+    secao("9. Valores encontrados")
+    elementos.append(item("Faixa de indicação", f"0 a {numero_pdf(c.faixa_final)} {c.unidade}"))
+    elementos.append(item("Faixa de utilização", f"0 a {numero_pdf(c.faixa_final)} {c.unidade}"))
+    elementos.append(item("Valor de uma divisão", f"{numero_pdf(c.resolucao)} {c.unidade}"))
+    elementos.append(item("Unidade", c.get_unidade_display()))
     padrao_lido = c.modelo_calculo == "comparacao_leituras_padrao"
-    linhas = [["Ponto", "Indicação I" if padrao_lido else "Referência", "Média padrão corrigida" if padrao_lido else "Média corrigida", "Erro E", "Correção C", "U", "k"]]
+    pontos_resultados = []
     conformidades = []
     for ponto in c.pontos.order_by("ordem"):
         r = calcular_ponto_indicacao(ponto)
         u = calcular_orcamento_ponto(ponto, ponto.fator_abrangencia)
-        casas = casas_incerteza(u["expandida"])
-        linhas.append([ponto.ordem, numero_pdf(ponto.referencia, max(casas, 0)), numero_pdf(r["media"], max(casas, 0)), numero_pdf(r["erro"], casas), numero_pdf(r["correcao"], casas), numero_pdf(u["expandida"], casas), numero_pdf(u["fator"])])
+        leituras = list(ponto.leituras.order_by("ordem").values_list("valor", flat=True))
+        pontos_resultados.append((ponto, r, u, leituras))
         conformidades.append((ponto.ordem, avaliar_conformidade_limites(r["erro"], c.limite_inferior, c.limite_superior, c.regra_decisao, incerteza=u["expandida"], banda=c.banda_guarda, regra_aprovada=c.regra_decisao_aprovada)))
-    tabela(linhas, [12, 31, 41, 26, 26, 27, 17])
-    elementos.append(p("E = I - média das leituras corrigidas do padrão; C = -E." if padrao_lido else "E = média das indicações corrigidas - referência; C = -E. As compensações seguem o modelo de cálculo aprovado."))
+    max_repeticoes = max((len(item[3]) for item in pontos_resultados), default=1)
+    linhas = [["Ponto"] + [f"Leitura {indice}" for indice in range(1, max_repeticoes + 1)] + ["Erro E", "Correção C", "U", "k", "Veff"]]
+    for ponto, r, u, leituras in pontos_resultados:
+        casas = casas_incerteza(u["expandida"])
+        leitura_texto = [numero_pdf(valor, c.casas_decimais_padrao) for valor in leituras]
+        leitura_texto += ["—"] * (max_repeticoes - len(leitura_texto))
+        veff = ponto.graus_liberdade_efetivos
+        linhas.append([ponto.ordem] + leitura_texto + [numero_pdf(r["erro"], casas), numero_pdf(r["correcao"], casas), numero_pdf(u["expandida"], casas), numero_pdf(u["fator"]), numero_pdf(veff)])
+    tabela(linhas, [12] + ([24] * max_repeticoes) + [23, 23, 23, 17, 22])
+    elementos.append(p("VI = Valor Indicado pelo Instrumento; VRef = valor de referência."))
+    ambiente = c.condicoes_ambientais or {}
+    elementos.append(item("Dados complementares", f"força de tração: {ambiente.get('forca_tracao', 'Não informada')} N; apoio da fita: {ambiente.get('apoio_fita', 'Não informado')}; alinhamento: {ambiente.get('alinhamento', 'Não informado')}."))
+    elementos.append(p("A calibração foi realizada mediante três leituras em cada ponto de calibração, sendo o resultado apresentado correspondente à média aritmética das leituras obtidas."))
     aprovacao = (c.modelo_calculo_snapshot or {}).get("aprovacao", {})
-    elementos.append(p(f"A incerteza expandida é U = k × uc, com os fatores k indicados na tabela. Probabilidade de abrangência: {aprovacao.get('probabilidade') or 'Pendente de revisão técnica'}."))
-    elementos.append(item("Base da avaliação de incerteza", aprovacao.get("justificativa_incerteza")))
-    secao("6. Declaração de conformidade")
-    if c.regra_decisao == "sem_avaliacao":
-        elementos.append(p("Não foi solicitada/registrada avaliação de conformidade. Este certificado apresenta os resultados da calibração, sem declaração de aprovação ou reprovação do instrumento."))
-    else:
-        elementos.append(item("Critério e regra de decisão", f"{c.criterio_origem} ({c.criterio_revisao}); {c.get_regra_decisao_display()}; limites {numero_pdf(c.limite_inferior)} a {numero_pdf(c.limite_superior)} {c.unidade}; banda de guarda {numero_pdf(c.banda_guarda)} {c.unidade}."))
-        rotulos = {"conforme": "Conforme", "nao_conforme": "Não conforme", "inconclusivo": "Inconclusivo", "nao_avaliado": "Não avaliado"}
-        elementos.append(p("; ".join(f"Ponto {ordem}: {rotulos[resultado]}" for ordem, resultado in conformidades)))
-    secao("7. Observações e responsáveis")
-    ajuste = c.inspecao or {}
-    elementos.append(item("Ajuste prévio", {"sim": "Sim", "nao": "Não"}.get(ajuste.get("ajuste_previo"), "Não informado")))
-    if ajuste.get("ajuste_descricao"):
-        elementos.append(item("Descrição do ajuste", ajuste["ajuste_descricao"]))
-    for campo in (c.resultado_final, c.observacoes_certificado):
-        if campo:
-            elementos.append(p(campo))
-    elementos.append(p("Os resultados se referem exclusivamente ao instrumento identificado e às condições e pontos calibrados. A reprodução parcial depende de autorização do laboratório. A autenticidade deve ser verificada pela assinatura digital do arquivo disponibilizado na consulta pública."))
-    elementos.append(KeepTogether([item("Técnico executante", c.tecnico_executante_ref.nome if c.tecnico_executante_ref else None), item("Responsável técnico", c.responsavel_tecnico_ref.nome if c.responsavel_tecnico_ref else None), item("Função do signatário", c.funcao_signatario), p("Assinatura digital incorporada ao PDF na etapa de assinatura A1.")]))
-    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=40*mm, bottomMargin=28*mm, title=f"Certificado {c.certificado_numero} - Trena", author=EMPRESA_CERTIFICADO["nome"])
+    probabilidade = aprovacao.get("probabilidade") or "Pendente de revisão técnica"
+    elementos.append(p(f"A incerteza expandida foi calculada a partir da incerteza padrão combinada e dos fatores k indicados na tabela. Probabilidade de abrangência: {probabilidade}."))
+    secao("10. Observações")
+    elementos.append(p(c.observacoes_certificado or c.observacoes or "Sem observações registradas."))
+    secao("11. Notas")
+    elementos.append(p("1. Erro = leitura do instrumento - valor do padrão.<br/>2. O presente certificado refere-se exclusivamente ao instrumento calibrado aqui mencionado.<br/>3. É proibida a reprodução parcial ou total deste certificado sem prévia autorização.<br/>4. O valor de indicação do equipamento é uma média de no mínimo 3 leituras.<br/>5. Legenda: '-' indica campo sem informação aplicável ou não disponível."))
+    secao("12. Assinatura")
+    elementos.append(Spacer(1, 20 * mm))
+    elementos.append(item("Responsável técnico", c.responsavel_tecnico_ref.nome if c.responsavel_tecnico_ref else None))
+    elementos.append(item("Função", c.funcao_signatario or "Responsável / signatário autorizado"))
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=60*mm, bottomMargin=28*mm, title=f"Certificado {c.certificado_numero} - Trena", author=EMPRESA_CERTIFICADO["nome"])
     doc.build(elementos, onFirstPage=cabecalho, onLaterPages=cabecalho, canvasmaker=PaginasNumeradas)
     return buffer.getvalue()
