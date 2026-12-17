@@ -19,8 +19,8 @@ from .services.trena_fluxo import solicitar_revisao, rejeitar, assinar_a1, publi
 from .company import EMPRESA_CERTIFICADO
 from .services.trena_emissao import (aprovar_oficial, preparar_emissao_oficial, pendencias_emissao,
     pdf_oficial_integro, resumo_pontos_aprovacao, pendencias_agrupadas,
-    analise_tecnica_automatica, justificativa_incerteza_automatica)
-from .services.trena_pdf import gerar_pdf_oficial
+    analise_tecnica_automatica, justificativa_incerteza_automatica, criar_revisao)
+from .services.trena_pdf import gerar_pdf_oficial, gerar_pdf_html
 from .services.trena_configuracao import aprovar_configuracao, criar_nova_versao, vincular_configuracao
 
 
@@ -476,6 +476,9 @@ class TrenaRascunhoForm(forms.ModelForm):
         for nome in self.AJUSTE:
             if nome in inspecao:
                 self.initial.setdefault(nome, inspecao[nome])
+        if (not self.is_bound and self.instance and self.instance.procedimento_id
+                and getattr(self.instance.procedimento, "codigo", "") == "MDS-0013"):
+            self.initial["metodo_descricao"] = CalibracaoTrena.DESCRICAO_METODO_MDS_0013
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -517,6 +520,9 @@ class TrenaRascunhoForm(forms.ModelForm):
 
     def clean(self):
         dados = super().clean()
+        procedimento = dados.get("procedimento")
+        if procedimento and getattr(procedimento, "codigo", "") == "MDS-0013":
+            dados["metodo_descricao"] = CalibracaoTrena.DESCRICAO_METODO_MDS_0013
         etiqueta = dados.get("etiqueta_qr_selecionada")
         if self.instance and self.instance.pk and self.instance.etiqueta_qr_id and etiqueta and etiqueta.pk != self.instance.etiqueta_qr_id:
             raise ValidationError("A etiqueta reservada não pode ser alterada nesta calibração.")
@@ -618,6 +624,11 @@ class TrenaAprovacaoOficialForm(forms.Form):
     confirmado = forms.BooleanField(label="Revisei os registros e aprovo tecnicamente o método, resultados, orçamento completo e regra de decisão aplicável para emissão oficial.")
 
 
+class TrenaNovaRevisaoForm(forms.Form):
+    motivo = forms.CharField(label="Motivo da nova revisão", widget=forms.Textarea(attrs={"rows": 5}), min_length=10,
+        help_text="Descreva a alteração e o impacto no certificado. O certificado aprovado anterior permanecerá imutável.")
+
+
 class TrenaAdmin(admin.ModelAdmin):
     form = TrenaRascunhoForm
     change_form_template = "admin/calibracao/calibracaotrena/change_form.html"
@@ -628,7 +639,7 @@ class TrenaAdmin(admin.ModelAdmin):
     list_display = ("instrumento", "data_calibracao", "tipo", "capacidade", "unidade", "status", "certificado_numero", "imprimir_certificado")
     list_filter = ("status", "tipo", "unidade")
     autocomplete_fields = ("instrumento", "procedimento", "responsavel_tecnico_ref", "tecnico_executante_ref")
-    readonly_fields = ("pendencias", "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "motivo_rejeicao", "certificado_numero", "certificado_pdf", "data_emissao", "validacao_metrologica_aprovada", "modelo_calculo_versao", "modelo_calculo_snapshot", "configuracao_padrao", "criado_por", "criado_em", "atualizado_em")
+    readonly_fields = ("pendencias", "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "motivo_rejeicao", "certificado_numero", "certificado_pdf", "data_emissao", "validacao_metrologica_aprovada", "modelo_calculo_versao", "modelo_calculo_snapshot", "configuracao_padrao", "revisao_de", "criado_por", "criado_em", "atualizado_em")
     inlines = (TrenaPadraoInline, PontoInline)
     actions = ("gerar_pontos_sugeridos", "enviar_para_revisao", "abrir_emissao_oficial")
     fieldsets = (
@@ -639,7 +650,7 @@ class TrenaAdmin(admin.ModelAdmin):
         ("Verificação e ajuste prévio", {"classes": ("trena-section", "trena-ajuste"), "description": "Registre o que foi efetivamente observado antes e depois do ajuste. O sistema não preenche esta informação automaticamente.", "fields": TrenaRascunhoForm.AJUSTE}),
         ("Critério de aceitação", {"classes": ("trena-section", "trena-criterio"), "fields": ("regra_decisao", "limite_inferior", "limite_superior", "banda_guarda", "criterio_origem", "criterio_revisao", "criterio_aceite_cliente", "regra_decisao_aprovada")}),
         ("Certificado - Responsáveis e Observações", {"classes": ("trena-section", "trena-certificado"), "fields": ("responsavel_tecnico_ref", "tecnico_executante_ref", "funcao_signatario", "resultado_final_status", "resultado_final", "observacoes_certificado")}),
-        ("Fluxo e registros", {"classes": ("trena-section", "trena-fluxo"), "fields": ("status", "pendencias", "configuracao_padrao", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
+        ("Fluxo e registros", {"classes": ("trena-section", "trena-fluxo"), "fields": ("status", "pendencias", "configuracao_padrao", "revisao_de", "motivo_revisao", "motivo_rejeicao", "modelo_calculo_versao", "modelo_calculo_snapshot", "certificado_pdf", "validacao_metrologica_aprovada", "revisor", "revisado_em", "aprovado_por", "aprovado_em", "observacoes", "criado_por", "criado_em", "atualizado_em")}),
     )
 
     def get_changeform_initial_data(self, request):
@@ -661,6 +672,7 @@ class TrenaAdmin(admin.ModelAdmin):
     def get_urls(self):
         return [
             path("<path:object_id>/emissao-oficial/", self.admin_site.admin_view(self.emissao_oficial_view), name="calibracao_calibracaotrena_emissao_oficial"),
+            path("<path:object_id>/criar-revisao/", self.admin_site.admin_view(self.criar_revisao_view), name="calibracao_calibracaotrena_criar_revisao"),
             path("<path:object_id>/pdf-oficial/", self.admin_site.admin_view(self.pdf_oficial_view), name="calibracao_calibracaotrena_pdf_oficial"),
             path("<path:object_id>/revisar-padroes/", self.admin_site.admin_view(self.revisar_padroes_view), name="calibracao_calibracaotrena_revisar_padroes"),
             path("<path:object_id>/padrao/<int:uso_id>/certificado/", self.admin_site.admin_view(self.certificado_padrao_view), name="calibracao_calibracaotrena_certificado_padrao"),
@@ -684,6 +696,27 @@ class TrenaAdmin(admin.ModelAdmin):
         if _oficial_aprovado(obj):
             return tuple(set(self.readonly_fields) | {f.name for f in self.model._meta.fields})
         return super().get_readonly_fields(request, obj)
+
+    def criar_revisao_view(self, request, object_id):
+        obj = get_object_or_404(self.get_queryset(request), pk=object_id)
+        if not self.has_change_permission(request, obj):
+            raise PermissionDenied
+        if obj.status != CalibracaoTrena.Status.APROVADA:
+            self.message_user(request, "A nova revisão só pode ser criada a partir de uma calibração aprovada.", level=messages.ERROR)
+            return redirect("admin:calibracao_calibracaotrena_change", obj.pk)
+        form = TrenaNovaRevisaoForm(request.POST or None)
+        if request.method == "POST" and form.is_valid():
+            try:
+                nova = criar_revisao(obj, usuario=request.user, motivo=form.cleaned_data["motivo"])
+            except (ValidationError, PermissionDenied) as exc:
+                form.add_error(None, str(exc))
+            else:
+                self.message_user(request, f"Revisão {nova.revisao} criada como rascunho. O certificado anterior foi preservado.", level=messages.SUCCESS)
+                return redirect("admin:calibracao_calibracaotrena_change", nova.pk)
+        return render(request, "admin/calibracao/calibracaotrena/criar_revisao.html", {
+            **self.admin_site.each_context(request), "opts": self.model._meta,
+            "original": obj, "form": form, "title": "Criar nova revisão do certificado",
+        })
 
     def emissao_oficial_view(self, request, object_id):
         from certificados.services import certificado_publico_da_calibracao
@@ -761,9 +794,16 @@ class TrenaAdmin(admin.ModelAdmin):
                 if assinatura:
                     if not verificar_integridade(assinatura.documento_assinado)[0]:
                         raise ValidationError("O PDF assinado não passou na verificação de integridade.")
-                    return FileResponse(abrir_pdf_assinado(assinatura), as_attachment=request.GET.get("download") == "1", filename=f"{obj.certificado_numero}-assinado.pdf")
+                    return FileResponse(abrir_pdf_assinado(assinatura), as_attachment=request.GET.get("download") == "1", filename=f"{obj.certificado_numero} - rev{obj.revisao} - assinado.pdf")
             else:
-                pdf = gerar_pdf_oficial(obj, previa=True)
+                # A prévia oficial deve imprimir o mesmo template HTML que o
+                # operador visualiza, evitando divergência entre ReportLab e
+                # a apresentação aprovada. A rota continua autenticada.
+                html_response = self.previa_view(request, object_id)
+                pdf = gerar_pdf_html(
+                    html_response.content.decode("utf-8"),
+                    nome=f"trena-{obj.pk}",
+                )
         except (ValidationError, ValueError, TypeError) as exc:
             self.message_user(request, "Não foi possível gerar o PDF: " + str(exc), level=messages.ERROR)
             return redirect("admin:calibracao_calibracaotrena_emissao_oficial", obj.pk)
@@ -972,6 +1012,7 @@ class TrenaAdmin(admin.ModelAdmin):
             "criterio_display": obj.get_regra_decisao_display(),
             "procedimento_codigo": getattr(obj.procedimento, "codigo", "") or "Não informado",
             "procedimento_revisao": getattr(obj.procedimento, "revisao", "") or "Não informada",
+            "metodo_descricao_exibicao": obj.descricao_metodo_certificado,
             "ajuste_previo": inspecao.get("ajuste_previo") or "Não informado",
             "ajuste_descricao": inspecao.get("ajuste_descricao") or "Não informado",
             "resultado_ajuste_antes": inspecao.get("resultado_ajuste_antes") or "Não informado",

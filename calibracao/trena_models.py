@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -6,6 +7,12 @@ from django.db.models import F, Q
 
 
 class CalibracaoTrena(models.Model):
+    DESCRICAO_METODO_MDS_0013 = (
+        "A calibração foi realizada conforme método citado comparando-se o instrumento "
+        "com o padrão listado no item 7.\n"
+        "A série de medições (números de leituras e pontos na escala) está definida "
+        "nas tabelas de valores encontrados."
+    )
     ORIGENS_CERTIFICADO = (("emitido_ds", "Emitido pela DS Científica"), ("terceiro", "Emitido por terceiro"))
     RESULTADO_FINAL_CHOICES = (
         ("", "---------"),
@@ -80,6 +87,16 @@ class CalibracaoTrena(models.Model):
     certificado_numero = models.CharField(max_length=100, blank=True, editable=False)
     certificado_pdf = models.FileField(upload_to="calibracoes/trenas/", null=True, blank=True, editable=False)
     revisao = models.CharField(max_length=20, default="00", blank=True)
+    revisao_de = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="revisoes", editable=False,
+        verbose_name="Revisão do certificado",
+    )
+    motivo_revisao = models.TextField(
+        blank=True,
+        verbose_name="Motivo da revisão",
+        help_text="Descreva a alteração e seu impacto. Obrigatório para criar uma nova revisão.",
+    )
     data_emissao = models.DateField(null=True, blank=True)
     ordem_servico = models.CharField(max_length=100, blank=True)
     local_calibracao = models.CharField(max_length=255, blank=True)
@@ -159,6 +176,13 @@ class CalibracaoTrena(models.Model):
     def __str__(self):
         return f"{self.instrumento} — {self.data_calibracao} ({self.get_status_display()})"
 
+    @property
+    def descricao_metodo_certificado(self):
+        """Texto controlado para o MDS-0013; outros métodos usam a descrição registrada."""
+        if self.procedimento_id and getattr(self.procedimento, "codigo", "") == "MDS-0013":
+            return self.DESCRICAO_METODO_MDS_0013
+        return self.metodo_descricao or "Não informada"
+
 
 class TrenaEvento(models.Model):
     calibracao = models.ForeignKey(CalibracaoTrena, on_delete=models.CASCADE, related_name="eventos")
@@ -189,6 +213,20 @@ class TrenaPadrao(models.Model):
         super().clean()
         if self.padrao_id and self.calibracao_id:
             self.padrao.validar_utilizacao_em(self.calibracao.data_calibracao)
+
+    @property
+    def validade_formatada(self):
+        valor = (self.identificacao_historica or {}).get("vencimento")
+        if not valor:
+            return "—"
+        if isinstance(valor, datetime):
+            return valor.strftime("%d/%m/%Y")
+        if isinstance(valor, date):
+            return valor.strftime("%d/%m/%Y")
+        try:
+            return date.fromisoformat(str(valor)[:10]).strftime("%d/%m/%Y")
+        except (TypeError, ValueError):
+            return str(valor)
 
 
 class TrenaPonto(models.Model):

@@ -1,0 +1,16 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div id="content-main">
+  <h1>Criar nova revisão do certificado</h1>
+  <p>Certificado aprovado: <strong>{{ original.certificado_numero }}</strong>, revisão {{ original.revisao }}.</p>
+  <p>A nova revisão copiará os pontos, leituras, padrões e orçamento registrados. O certificado, PDF, assinatura e QR anteriores permanecerão imutáveis.</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <div class="submit-row">
+      <input type="submit" value="Criar revisão como rascunho" class="default">
+      <a href="{% url 'admin:calibracao_calibracaotrena_change' original.pk %}" class="button cancel-link">Cancelar</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

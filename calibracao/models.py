@@ -194,6 +194,23 @@ def garantir_numero_certificado(instance, field_name="numero_certificado"):
         variantes = _variantes_numero_certificado(atual)
         from certificados.models import EtiquetaCalibracaoQR
 
+        # Revisões de trena mantêm o mesmo número do certificado de origem.
+        # A reserva única continua pertencendo ao primeiro certificado; a
+        # revisão apenas reutiliza esse número dentro da cadeia autorizada.
+        revisao_de_id = getattr(instance, "revisao_de_id", None)
+        if revisao_de_id:
+            ids_origem = []
+            proximo_id = revisao_de_id
+            while proximo_id and proximo_id not in ids_origem:
+                ids_origem.append(proximo_id)
+                proximo = instance.__class__.objects.using(using).filter(pk=proximo_id).values("revisao_de_id").first()
+                proximo_id = proximo.get("revisao_de_id") if proximo else None
+            if NumeroCertificadoEmitido.objects.using(using).filter(
+                codigo__in=variantes, app_label=app_label, modelo=modelo,
+                objeto_id__in=[str(pk) for pk in ids_origem],
+            ).exists():
+                return atual
+
         if EtiquetaCalibracaoQR.objects.using(using).filter(codigo__in=variantes).exists():
             raise ValidationError(
                 {field_name: "Este número está reservado para uma etiqueta de calibração."}

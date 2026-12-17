@@ -10,6 +10,7 @@
 {% elif oficial %}
 <h2>Aprovação oficial registrada</h2>
 <p>Responsável técnico: {{ original.responsavel_tecnico_ref }}. Aprovação por {{ original.aprovado_por }} em {{ original.aprovado_em }}. O conteúdo está congelado.</p>
+<p><a class="button" href="{% url 'admin:calibracao_calibracaotrena_criar_revisao' original.pk %}">Criar nova revisão</a></p>
 {% if not erro_integridade %}
 {% if assinatura %}
 <p>Assinatura PAdES: {{ assinatura.signatario_nome }} · {{ assinatura.assinado_em }}. Integridade criptográfica verificada.</p>

@@ -2,6 +2,7 @@
 {% block object-tools-items %}
   {{ block.super }}
   {% if change and original and has_change_permission and original.status != 'aprovada' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_revisar_padroes' original.pk %}">Revisar padrões</a></li>{% endif %}
+  {% if change and original and has_change_permission and original.status == 'aprovada' and original.modelo_calculo_snapshot.emissao == 'oficial' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_criar_revisao' original.pk %}">Criar nova revisão</a></li>{% endif %}
   {% if change and original %}<li><a href="{% url 'admin:calibracao_calibracaotrena_emissao_oficial' original.pk %}">Emissão oficial</a></li><li><a href="{% url 'admin:calibracao_calibracaotrena_pdf_oficial' original.pk %}" target="_blank">Conferir PDF da emissão</a></li>{% endif %}
   {% if change and original and original.status == 'em_revisao' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_rejeitar' original.pk %}">Rejeitar com justificativa</a></li>{% endif %}
   {% if change and original and original.certificado_pdf and original.modelo_calculo_snapshot.emissao != 'oficial' %}<li><a href="{% url 'admin:calibracao_calibracaotrena_pdf' original.pk %}">PDF de teste anterior (histórico)</a></li>{% endif %}

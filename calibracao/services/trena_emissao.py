@@ -7,10 +7,14 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
+from django.db.models import Q
 from django.forms.models import model_to_dict
 from django.utils import timezone
 
-from calibracao.trena_models import CalibracaoTrena
+from calibracao.trena_models import (
+    CalibracaoTrena, TrenaPonto, TrenaLeitura, TrenaIncertezaFonte,
+    TrenaCorrelacao, TrenaPadrao, TrenaEvento,
+)
 from .trena_pendencias import pendencias_rascunho
 from .trena_rascunho import calcular_ponto_indicacao
 from .trena_calculation import calcular_orcamento_ponto, MODELO_TRENA_VERSAO
@@ -92,6 +96,87 @@ def justificativa_incerteza_automatica(calibracao, itens):
 def exigir_aprovador(usuario):
     if not getattr(usuario, "is_authenticated", False) or not usuario.has_perm("calibracao.aprovar_calibracaotrena"):
         raise PermissionDenied("É necessária permissão de aprovação técnica de certificados de trena.")
+
+
+@transaction.atomic
+def criar_revisao(calibracao, *, usuario, motivo):
+    """Cria uma nova revisão sem alterar o certificado aprovado de origem."""
+    exigir_aprovador(usuario)
+    if calibracao.status != CalibracaoTrena.Status.APROVADA:
+        raise ValidationError("Somente uma calibração oficialmente aprovada pode originar uma revisão.")
+    if not motivo or not motivo.strip():
+        raise ValidationError("Informe o motivo da revisão e seu impacto.")
+    if (calibracao.modelo_calculo_snapshot or {}).get("emissao") != "oficial":
+        raise ValidationError("A revisão só pode ser criada a partir de uma emissão oficial.")
+
+    revisoes = list(CalibracaoTrena.objects.filter(
+        Q(pk=calibracao.pk) | Q(revisao_de=calibracao)
+    ).values_list("revisao", flat=True))
+    if not all((valor or "").isdigit() for valor in revisoes):
+        raise ValidationError("Não foi possível determinar a próxima revisão numérica.")
+    largura = max(2, len(calibracao.revisao or "00"))
+    proxima = max(int(valor or 0) for valor in revisoes) + 1
+
+    campos = {}
+    for field in calibracao._meta.concrete_fields:
+        if field.primary_key or field.auto_created or field.name in {
+            "status", "revisor", "revisado_em", "aprovado_por", "aprovado_em",
+            "motivo_rejeicao", "certificado_numero", "certificado_pdf", "data_emissao",
+            "validacao_metrologica_aprovada", "modelo_calculo_snapshot", "revisao",
+            "revisao_de", "motivo_revisao", "criado_em", "atualizado_em", "etiqueta_qr",
+        }:
+            continue
+        campos[field.attname] = getattr(calibracao, field.attname)
+    nova = CalibracaoTrena.objects.create(
+        **campos,
+        revisao=f"{proxima:0{largura}d}", revisao_de=calibracao,
+        motivo_revisao=motivo.strip(), status=CalibracaoTrena.Status.RASCUNHO,
+        # A revisão é do mesmo certificado: conserva o número e altera apenas
+        # o campo de revisão. O PDF, a aprovação e a assinatura continuam novos.
+        certificado_numero=calibracao.certificado_numero, certificado_pdf=None, data_emissao=None,
+        modelo_calculo_snapshot={}, validacao_metrologica_aprovada=False,
+        etiqueta_qr=None, revisor=None, revisado_em=None, aprovado_por=None,
+        aprovado_em=None, motivo_rejeicao="", criado_por=usuario,
+    )
+
+    pontos, fontes = {}, {}
+    for ponto in calibracao.pontos.order_by("ordem", "pk"):
+        novo_ponto = TrenaPonto.objects.create(
+            calibracao=nova,
+            **{field.name: getattr(ponto, field.attname) for field in TrenaPonto._meta.concrete_fields
+               if not field.primary_key and field.name != "calibracao"},
+        )
+        pontos[ponto.pk] = novo_ponto
+        for leitura in ponto.leituras.order_by("ordem", "pk"):
+            TrenaLeitura.objects.create(ponto=novo_ponto, ordem=leitura.ordem, valor=leitura.valor)
+        for fonte in ponto.fontes_incerteza.order_by("pk"):
+            nova_fonte = TrenaIncertezaFonte.objects.create(
+                ponto=novo_ponto,
+                **{field.name: getattr(fonte, field.attname) for field in TrenaIncertezaFonte._meta.concrete_fields
+                   if not field.primary_key and field.name != "ponto"},
+            )
+            fontes[fonte.pk] = nova_fonte
+    for ponto in calibracao.pontos.order_by("ordem", "pk"):
+        for correlacao in ponto.correlacoes.select_related("fonte_a", "fonte_b").order_by("pk"):
+            TrenaCorrelacao.objects.create(
+                ponto=pontos[ponto.pk], fonte_a=fontes[correlacao.fonte_a_id],
+                fonte_b=fontes[correlacao.fonte_b_id], coeficiente=correlacao.coeficiente,
+                justificativa=correlacao.justificativa,
+            )
+    for uso in calibracao.padroes_utilizados.order_by("pk"):
+        TrenaPadrao.objects.create(
+            calibracao=nova, padrao=uso.padrao, funcao=uso.funcao,
+            identificacao_historica=uso.identificacao_historica,
+        )
+    TrenaEvento.objects.create(
+        calibracao=nova, acao="criacao_revisao", para_status=nova.status,
+        justificativa=motivo.strip(), usuario=usuario,
+    )
+    TrenaEvento.objects.create(
+        calibracao=calibracao, acao="origem_revisao", de_status=calibracao.status,
+        para_status=calibracao.status, justificativa=f"Nova revisão {nova.revisao} criada.", usuario=usuario,
+    )
+    return nova
 
 
 def dados_emissao(calibracao):
@@ -224,7 +309,7 @@ def aprovar_oficial(calibracao, *, usuario, justificativa, confirmado=False, pro
             "probabilidade": probabilidade.strip(), "justificativa_incerteza": justificativa_incerteza.strip()}}
     pdf = gerar_pdf_oficial(c)
     c.modelo_calculo_snapshot["pdf_sha256"] = hashlib.sha256(pdf).hexdigest()
-    c.certificado_pdf.save(f"{c.certificado_numero}-trena-rev{c.revisao}.pdf", ContentFile(pdf), save=False)
+    c.certificado_pdf.save(f"{c.certificado_numero} - rev{c.revisao}.pdf", ContentFile(pdf), save=False)
     c.status = c.Status.APROVADA
     c.validacao_metrologica_aprovada = True
     c.aprovado_por = c.revisor = usuario
