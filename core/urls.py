@@ -7,7 +7,6 @@ from django.views.static import serve
 from .home_views import inicio, alerta_metrologico
 from .calendar_views import calendario_integrado
 from .views import dashboard
-from calibracao.transferir_trenas import transferir
 
 
 urlpatterns = [
@@ -16,7 +15,6 @@ urlpatterns = [
     path("alertas/<str:tipo>/", alerta_metrologico, name="alerta_metrologico"),
     path("dashboard/", dashboard, name="dashboard"),
     path("calendario/", calendario_integrado, name="calendario_integrado"),
-    path("admin/calibracao/calibracaotrena/transferir-rascunhos/", admin.site.admin_view(transferir)),
     path("admin/", admin.site.urls),
     path("clientes/", include("clientes.urls")),
     path("calibracao/", include("calibracao.urls")),
