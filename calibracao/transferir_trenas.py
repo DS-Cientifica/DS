@@ -72,6 +72,36 @@ def conferir(condicao, erro):
         raise ValidationError(erro)
 
 
+def conferir_sequencias(avisos, reservar=False):
+    """Detecta IDs preexistentes acima da sequência, sem renumerar registros."""
+    if connection.vendor != "postgresql":
+        return
+    modelos = (InstrumentoTecnico, Periodicidade, Instrumento.padroes.through,
+               CalibracaoTrena, TrenaPadrao, TrenaPonto, TrenaLeitura,
+               TrenaIncertezaFonte, TrenaEvento)
+    tabelas = [modelo._meta.db_table for modelo in modelos]
+    consultas = [
+        f"SELECT {indice}, pg_sequence_last_value(pg_get_serial_sequence(%s, 'id')::regclass), "
+        f"COALESCE(MAX(id), 0) FROM {connection.ops.quote_name(tabela)}"
+        for indice, tabela in enumerate(tabelas)
+    ]
+    with connection.cursor() as cursor:
+        cursor.execute(" UNION ALL ".join(consultas), tabelas)
+        for indice, ultimo, maior in cursor.fetchall():
+            tabela = tabelas[indice]
+            falta = maior - (ultimo or 0)
+            if falta <= 0:
+                continue
+            avisos.add(f"{tabela} tem sequência atrasada em {falta} posições.")
+            conferir(falta <= 10000, "Intervalo de IDs inesperado. Importação interrompida.")
+            if reservar:
+                # Avança apenas com nextval, sem reduzir a sequência ou reutilizar IDs.
+                cursor.execute(
+                    "SELECT max(nextval(pg_get_serial_sequence(%s, 'id')::regclass)) "
+                    "FROM generate_series(1, %s)", [tabela, falta])
+                conferir((cursor.fetchone()[0] or 0) >= maior, "Falha na reserva de IDs.")
+
+
 def preparar(dados, avisos):
     itens = dados["itens"]
     inst = {i["instrumento"]["codigo"]: i for i in itens}
@@ -238,6 +268,7 @@ def transferir(request):
                 return pagina("Lote já importado. Nenhuma alteração.", fim=True)
             refs = preparar(dados, avisos)
             if acao == "conferir":
+                conferir_sequencias(avisos)
                 return pagina(f"{len(itens)} rascunhos. {len(refs[1])} instrumentos existentes e "
                               f"{len(itens) - len(refs[1])} novos. Revisar funções dos padrões e incertezas.",
                               pacote=base64.b64encode(raw).decode("ascii"), qtd=len(itens))
@@ -250,10 +281,14 @@ def transferir(request):
                 r["Content-Disposition"] = f'attachment; filename="{nome}"'
                 return r
             conferir(request.session.get(CHAVE) == resumo, "Baixe um backup atualizado antes de importar.")
+            conferir_sequencias(avisos, reservar=True)
             mensagem = inserir(itens, request.user, *refs)
         request.session.pop(CHAVE, None)
         return pagina(mensagem, fim=True)
     except ValidationError as erro:
         return pagina(" ".join(erro.messages))
-    except IntegrityError:
+    except IntegrityError as erro:
+        diag = getattr(erro.__cause__, "diag", None)
+        if diag:
+            avisos.add(f"Conferir {diag.table_name} / {diag.constraint_name or diag.column_name}.")
         return pagina("Conflito de integridade. Nenhum registro importado.")
