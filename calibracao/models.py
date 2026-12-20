@@ -1106,6 +1106,58 @@ class Calibracao(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    def pode_escolher_etiqueta_fisica(self):
+        from certificados.models import EtiquetaCalibracaoQR
+        from certificados.services import certificado_publico_da_calibracao
+        from documentos.services.assinaturas import ultima_assinatura_do_objeto
+
+        if self._state.adding or self.status != "aberta" or self.certificado_arquivo:
+            return False
+        content_type = ContentType.objects.get_for_model(self, for_concrete_model=False)
+        return not (
+            certificado_publico_da_calibracao(self)
+            or ultima_assinatura_do_objeto(self)
+            or EtiquetaCalibracaoQR.objects.filter(
+                calibracao_content_type=content_type, calibracao_object_id=str(self.pk)
+            ).exists()
+            or HistoricoNumeroCertificado.objects.filter(
+                app_label=self._meta.app_label, modelo=self._meta.model_name,
+                objeto_id=str(self.pk),
+            ).exists()
+        )
+
+    def _salvar_com_troca_para_etiqueta(self, salvar, args, kwargs):
+        using = kwargs.get("using") or self._state.db or "default"
+        with transaction.atomic(using=using):
+            anterior = type(self).objects.using(using).select_for_update().get(pk=self.pk)
+            numero_anterior = anterior.certificado_numero
+            if (
+                anterior.origem_certificado == self.OrigemCertificado.EMITIDO_TERCEIRO
+                or self.origem_certificado != self.OrigemCertificado.EMITIDO_DS
+                or self.status != "aberta"
+                or self.instrumento_id != anterior.instrumento_id
+                or self.certificado_arquivo
+                or not anterior.pode_escolher_etiqueta_fisica()
+            ):
+                raise ValidationError("A ficha não permite substituir o número pela etiqueta física.")
+            app_label, modelo, objeto_id = _identidade_certificado(self)
+            reserva = NumeroCertificadoEmitido.objects.using(using).select_for_update().get(
+                app_label=app_label, modelo=modelo, objeto_id=objeto_id
+            )
+            if reserva.codigo != numero_anterior:
+                raise ValidationError("A reserva do número atual diverge da ficha.")
+            reserva.delete(using=using)
+            novo_numero = _reservar_etiqueta_disponivel(self, using)
+            HistoricoNumeroCertificado.objects.using(using).create(
+                numero_anterior=numero_anterior, numero_novo=novo_numero,
+                app_label=app_label, modelo=modelo, objeto_id=objeto_id,
+                motivo="Vínculo de etiqueta física em ficha aberta.",
+            )
+            self.certificado_numero = novo_numero
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"certificado_numero"}
+            salvar(*args, **kwargs)
+
     def save(self, *args, **kwargs):
 
         # CALCULAR VALIDADE AUTOMÁTICA
@@ -1145,6 +1197,14 @@ class Calibracao(models.Model):
                 type(self).objects.using(using).filter(pk=self.pk).update(
                     certificado_numero=self.certificado_numero
                 )
+        elif getattr(self, "_etiqueta_qr_selecionada_id", None):
+            from certificados.models import EtiquetaCalibracaoQR
+
+            etiqueta = EtiquetaCalibracaoQR.objects.get(pk=self._etiqueta_qr_selecionada_id)
+            if etiqueta.codigo != self.certificado_numero:
+                self._salvar_com_troca_para_etiqueta(super().save, args, kwargs)
+            else:
+                super().save(*args, **kwargs)
         else:
             super().save(*args, **kwargs)
 

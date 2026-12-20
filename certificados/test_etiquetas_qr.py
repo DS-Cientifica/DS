@@ -110,6 +110,28 @@ class EtiquetaCalibracaoQRTests(TestCase):
             ).exists()
         )
 
+    def test_ficha_aberta_troca_numero_automatico_sem_recriar(self):
+        from calibracao.models import HistoricoNumeroCertificado
+
+        ficha = Calibracao.objects.create(
+            instrumento=self.instrumento,
+            data_calibracao=date(2026, 11, 5),
+            origem_certificado=Calibracao.OrigemCertificado.EMITIDO_DS,
+            observacoes="Preservar dados da ficha",
+        )
+        pk, antigo = ficha.pk, ficha.certificado_numero
+        ficha._etiqueta_qr_selecionada_id = self.etiqueta.pk
+        ficha.save()
+        ficha.refresh_from_db()
+        self.etiqueta.refresh_from_db()
+        self.assertEqual(ficha.pk, pk)
+        self.assertEqual(ficha.observacoes, "Preservar dados da ficha")
+        self.assertEqual(ficha.certificado_numero, self.etiqueta.codigo)
+        self.assertEqual(self.etiqueta.calibracao_object_id, str(pk))
+        self.assertTrue(HistoricoNumeroCertificado.objects.filter(
+            numero_anterior=antigo, numero_novo=self.etiqueta.codigo
+        ).exists())
+
     def test_calibracao_reserva_exatamente_a_etiqueta_escolhida(self):
         outra_etiqueta = EtiquetaCalibracaoQR.objects.create(
             codigo="Z9Y8X7",

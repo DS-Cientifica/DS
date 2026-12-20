@@ -219,8 +219,8 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
             metodo_atual = (self.instance.metodo or "").strip()
             if metodo_atual:
                 metodo = self.fields["metodo_selecionado"].queryset.filter(
-                    models.Q(codigo__icontains=metodo_atual)
-                    | models.Q(titulo__icontains=metodo_atual)
+                    models.Q(codigo__iexact=metodo_atual.split(" - ", 1)[0])
+                    | models.Q(titulo__iexact=metodo_atual)
                 ).first()
                 if metodo:
                     self.initial["metodo_selecionado"] = metodo.pk
@@ -267,12 +267,17 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
             )
         else:
             campo.queryset = disponiveis.order_by("lote", "sequencia")
-            if self.instance and self.instance.pk and self.instance.certificado_numero:
+            if (self.instance.pk and self.instance.certificado_numero
+                    and not self.instance.pode_escolher_etiqueta_fisica()):
                 self.fields["modo_etiqueta_qr"].disabled = True
                 campo.disabled = True
                 campo.help_text = (
-                    "Esta calibração já possui número de certificado. A etiqueta física deve "
-                    "ser definida durante a criação da calibração."
+                    "A escolha fica bloqueada após anexar o PDF, assinar ou registrar o certificado."
+                )
+            elif self.instance.pk:
+                campo.help_text = (
+                    "Escolha uma etiqueta física somente quando for utilizá-la. "
+                    "Sem seleção, a ficha mantém seu número atual."
                 )
 
     def clean(self):
@@ -297,9 +302,7 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
             self.add_error("metodo_selecionado", "Selecione um método vigente.")
         modo = cleaned_data.get("modo_etiqueta_qr") or "automatico"
         etiqueta = cleaned_data.get("etiqueta_qr_selecionada")
-        if modo == "manual" and not etiqueta and not (
-            self.instance and self.instance.pk and self.instance.certificado_numero
-        ):
+        if modo == "manual" and not etiqueta and not self.fields["etiqueta_qr_selecionada"].disabled:
             self.add_error(
                 "etiqueta_qr_selecionada",
                 "Pesquise e escolha a etiqueta física que será utilizada.",
@@ -318,7 +321,11 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
         numero_atual = (
             getattr(self.instance, "certificado_numero", "") or ""
         ).strip().upper()
-        if etiqueta and numero_atual and numero_atual != etiqueta.codigo.strip().upper():
+        if (etiqueta and numero_atual and numero_atual != etiqueta.codigo.strip().upper()
+                and (not self.instance.pode_escolher_etiqueta_fisica()
+                     or cleaned_data.get("status") != "aberta"
+                     or cleaned_data.get("certificado_arquivo")
+                     or getattr(cleaned_data.get("instrumento"), "pk", None) != self.instance.instrumento_id)):
             self.add_error(
                 "etiqueta_qr_selecionada",
                 "Esta calibração já possui outro número de certificado reservado.",
@@ -2551,6 +2558,8 @@ class CalibracaoAdmin(OrdemServicoAutomaticaAdminMixin, admin.ModelAdmin):
         )
     
     def ver_metodo(self, obj):
+        if obj.metodo:
+            return obj.metodo
 
         if obj.instrumento and obj.instrumento.metodo_calibracao:
 
