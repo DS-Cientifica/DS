@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from datetime import timezone as datetime_timezone
 from io import BytesIO
 
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
+from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
@@ -260,26 +262,113 @@ def registrar_assinatura_pdf_a1(
         pagina_assinatura=pagina_assinatura,
         caixa_assinatura=caixa_assinatura,
     )
+    return _registrar_pdf_verificado(
+        objeto=objeto, pdf=pdf, resultado=resultado, usuario=usuario,
+        nome_arquivo=nome_arquivo, revisao_referencia=revisao_referencia,
+        motivo=motivo, formato="PAdES",
+    )
+
+
+def validar_assinatura_incorporada(pdf):
+    """Valida o PDF completo com certificado explicitamente confiável para a DS."""
+    autorizados = {
+        valor.strip().lower()
+        for valor in getattr(settings, "AXION_SIGNATARIOS_PDF_SHA256", "").split(",")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", valor.strip())
+    }
+    if not autorizados:
+        raise ValidationError("Nenhum certificado externo de assinatura foi autorizado no AXION.")
+    try:
+        leitor = PdfFileReader(BytesIO(pdf), strict=False)
+        if not leitor.embedded_signatures:
+            raise ValidationError("O PDF anexado não contém assinatura digital.")
+        incorporada = leitor.embedded_signatures[-1]
+        certificado = x509.load_der_x509_certificate(incorporada.signer_cert.dump())
+        fingerprint = certificado.fingerprint(hashes.SHA256()).hex()
+        if fingerprint not in autorizados:
+            raise ValidationError("O certificado da assinatura não está autorizado no AXION.")
+        status = validate_pdf_signature(
+            incorporada,
+            signer_validation_context=ValidationContext(
+                trust_roots=[incorporada.signer_cert], allow_fetching=False
+            ),
+        )
+        agora = timezone.now()
+        momento_declarado = incorporada.self_reported_timestamp
+        inicio = certificado.not_valid_before_utc
+        fim = certificado.not_valid_after_utc
+        if not (inicio <= agora <= fim):
+            raise ValidationError("O certificado do signatário não está vigente na data da validação.")
+        if (
+            not status.intact or not status.valid or not status.trusted
+            or status.coverage.name != "ENTIRE_FILE"
+            or status.docmdp_ok is False
+        ):
+            raise ValidationError("A assinatura não passou na validação do PDF completo.")
+        if momento_declarado and not (inicio <= momento_declarado <= min(fim, agora)):
+            raise ValidationError("A data declarada da assinatura está fora do período aceito.")
+        formato = {
+            "/adbe.pkcs7.detached": "CMS/PDF",
+            "/ETSI.CAdES.detached": "PAdES",
+        }.get(str(incorporada.sig_object.get("/SubFilter")))
+        if formato is None:
+            raise ValidationError("O formato da assinatura incorporada não é suportado.")
+    except ValidationError:
+        raise
+    except Exception as exc:
+        raise ValidationError("Não foi possível verificar a assinatura do PDF anexado.") from exc
+    return ResultadoAssinaturaA1(
+        pdf_assinado=pdf,
+        signatario_nome=_nome_certificado(certificado),
+        certificado_numero_serie=format(certificado.serial_number, "X"),
+        certificado_emissor=certificado.issuer.rfc4514_string(),
+        certificado_fingerprint_sha256=fingerprint,
+        certificado_valido_de=inicio,
+        certificado_valido_ate=fim,
+        assinado_em=momento_declarado or agora,
+        integridade_verificada=True,
+    ), formato
+
+
+def registrar_assinatura_incorporada(*, objeto, pdf, usuario, nome_arquivo):
+    if not getattr(usuario, "is_authenticated", False):
+        raise ValidationError("O registro da assinatura exige um usuário autenticado.")
+    resultado, formato = validar_assinatura_incorporada(pdf)
+    return _registrar_pdf_verificado(
+        objeto=objeto, pdf=pdf, resultado=resultado, usuario=usuario,
+        nome_arquivo=nome_arquivo, revisao_referencia="00",
+        motivo="Validação da assinatura incorporada ao PDF anexado",
+        formato=formato, incorporada=True,
+    )
+
+
+def _registrar_pdf_verificado(
+    *, objeto, pdf, resultado, usuario, nome_arquivo, revisao_referencia,
+    motivo, formato, incorporada=False,
+):
     nome_base = nome_arquivo.rsplit(".", 1)[0]
     documentos_criados = []
     try:
         with transaction.atomic():
-            original = registrar_documento(
-                ContentFile(bytes(pdf), name=f"{nome_base}-original.pdf"),
-                tipo_documento="pdf_original_para_assinatura",
-                objeto=objeto,
-                usuario=usuario,
-                imutavel=True,
-            )
-            documentos_criados.append(original)
+            if not incorporada:
+                original = registrar_documento(
+                    ContentFile(bytes(pdf), name=f"{nome_base}-original.pdf"),
+                    tipo_documento="pdf_original_para_assinatura",
+                    objeto=objeto,
+                    usuario=usuario,
+                    imutavel=True,
+                )
+                documentos_criados.append(original)
             assinado = registrar_documento(
                 ContentFile(resultado.pdf_assinado, name=f"{nome_base}-assinado.pdf"),
-                tipo_documento="pdf_assinado_pades",
+                tipo_documento="pdf_assinado_externo" if incorporada else "pdf_assinado_pades",
                 objeto=objeto,
                 usuario=usuario,
                 imutavel=True,
             )
             documentos_criados.append(assinado)
+            if incorporada:
+                original = assinado
 
             content_type = ContentType.objects.get_for_model(
                 objeto,
@@ -304,6 +393,7 @@ def registrar_assinatura_pdf_a1(
                 object_id=str(objeto.pk),
                 documento_original=original,
                 documento_assinado=assinado,
+                formato=formato,
                 revisao_referencia=revisao_referencia,
                 motivo=motivo,
                 signatario_nome=resultado.signatario_nome,

@@ -12,6 +12,14 @@
       {% if pode_assinar_certificado %}
         <li><a href="{% url 'admin:calibracao_calibracao_assinar_certificado' original.pk %}">Assinar certificado A1</a></li>
       {% endif %}
+      {% if pode_assinar_certificado and not assinatura_digital %}
+        <li>
+          <form method="post" action="{% url 'admin:calibracao_calibracao_validar_assinatura_incorporada' original.pk %}" style="display:inline">
+            {% csrf_token %}
+            <button type="submit" class="button">Validar assinatura do PDF anexado</button>
+          </form>
+        </li>
+      {% endif %}
       {% if assinatura_digital %}
         <li><a href="{% url 'admin:calibracao_calibracao_download_certificado_assinado' original.pk %}">Revisar PDF assinado</a></li>
       {% endif %}

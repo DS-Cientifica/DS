@@ -8,6 +8,7 @@ from django.utils import timezone
 from documentos.services.assinaturas import (
     assinatura_atual_para_pdf,
     registrar_assinatura_pdf_a1,
+    registrar_assinatura_incorporada,
     ultima_assinatura_do_objeto,
 )
 from documentos.services.documentos import verificar_integridade
@@ -186,6 +187,23 @@ def assinar_calibracao_a1(calibracao, *, certificado_a1, senha, usuario):
 
 
 @transaction.atomic
+def registrar_pdf_assinado_da_calibracao(calibracao, *, usuario):
+    calibracao = type(calibracao).objects.select_for_update().get(pk=calibracao.pk)
+    if certificado_publico_da_calibracao(calibracao):
+        raise ValidationError("A calibração já possui um registro de publicação.")
+    _validar_publicacao_calibracao(calibracao)
+    pdf = _pdf_final_da_calibracao(calibracao)
+    existente = assinatura_atual_para_pdf(calibracao, pdf)
+    if existente:
+        return existente
+    numero = re.sub(r"[^A-Za-z0-9._-]+", "-", calibracao.certificado_numero)
+    return registrar_assinatura_incorporada(
+        objeto=calibracao, pdf=pdf, usuario=usuario,
+        nome_arquivo=f"{numero}-rev00.pdf",
+    )
+
+
+@transaction.atomic
 def publicar_calibracao_existente(calibracao, *, usuario=None):
     """Publica uma cópia imutável do PDF final sem alterar o FileField legado."""
     content_type = ContentType.objects.get_for_model(calibracao, for_concrete_model=False)
@@ -215,7 +233,7 @@ def publicar_calibracao_existente(calibracao, *, usuario=None):
                 "O PDF foi alterado depois da assinatura digital. Assine novamente antes de publicar."
             )
         raise ValidationError(
-            "Assine digitalmente o certificado com o A1 antes da publicação."
+            "Assine digitalmente com A1 no AXION ou valide a assinatura incorporada antes da publicação."
         )
     integro, _motivo_integridade = verificar_integridade(assinatura.documento_assinado)
     if not integro:

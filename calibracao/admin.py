@@ -5,6 +5,7 @@ import re
 
 from django import forms
 from django.contrib import admin, messages
+from django.http import HttpResponseNotAllowed
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.exceptions import PermissionDenied
 from django.db import connection, models, transaction
@@ -2079,6 +2080,11 @@ class CalibracaoAdmin(OrdemServicoAutomaticaAdminMixin, admin.ModelAdmin):
                 name="calibracao_calibracao_assinar_certificado",
             ),
             path(
+                "<int:pk>/validar-assinatura-incorporada/",
+                self.admin_site.admin_view(self.validar_assinatura_incorporada_view),
+                name="calibracao_calibracao_validar_assinatura_incorporada",
+            ),
+            path(
                 "<int:pk>/download-certificado-assinado/",
                 self.admin_site.admin_view(self.download_certificado_assinado_view),
                 name="calibracao_calibracao_download_certificado_assinado",
@@ -2120,6 +2126,29 @@ class CalibracaoAdmin(OrdemServicoAutomaticaAdminMixin, admin.ModelAdmin):
                     == Calibracao.OrigemCertificado.EMITIDO_DS
                 )
         return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def validar_assinatura_incorporada_view(self, request, pk):
+        calibracao = get_object_or_404(Calibracao, pk=pk)
+        if not self.has_change_permission(request, calibracao) or not request.user.has_perm(
+            "certificados.add_certificadocalibracao"
+        ):
+            raise PermissionDenied
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+
+        from certificados.services import registrar_pdf_assinado_da_calibracao
+
+        try:
+            registrar_pdf_assinado_da_calibracao(calibracao, usuario=request.user)
+        except (ValidationError, OSError) as exc:
+            mensagem = " ".join(exc.messages) if isinstance(exc, ValidationError) else "Falha ao ler o PDF anexado."
+            self.message_user(request, mensagem, messages.ERROR)
+        else:
+            self.message_user(
+                request, "Assinatura incorporada validada e registrada. Confira o PDF antes de publicar.",
+                messages.SUCCESS,
+            )
+        return redirect("admin:calibracao_calibracao_change", pk)
 
     def assinar_certificado_view(self, request, pk):
         calibracao = get_object_or_404(Calibracao, pk=pk)

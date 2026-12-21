@@ -186,6 +186,54 @@ class CertificadoPublicoTests(TestCase):
                 self.assertEqual(download.status_code, 200)
                 self.assertIn(b"/ETSI.CAdES.detached", b"".join(download.streaming_content))
 
+    def test_publicacao_preserva_pdf_com_assinatura_incorporada(self):
+        import hashlib
+        from io import BytesIO
+
+        from pyhanko.pdf_utils.reader import PdfFileReader
+        from documentos.services.assinaturas import assinar_pdf_a1
+        from .services import registrar_pdf_assinado_da_calibracao
+
+        with tempfile.TemporaryDirectory() as media, tempfile.TemporaryDirectory() as arquivo:
+            with override_settings(
+                MEDIA_ROOT=media, DOCUMENT_LOCAL_ROOT=arquivo,
+                DOCUMENT_STORAGE_MODE="local", DOCUMENT_R2_ENABLED=False,
+            ):
+                padrao = Padrao.objects.create(
+                    codigo="PAD-EXTERNO", descricao="Padrão válido",
+                    numero_certificado="RBC-EXT", vencimento=date(2027, 1, 31),
+                    status="valido",
+                )
+                self.instrumento.padroes.add(padrao)
+                ficha = Calibracao.objects.create(
+                    instrumento=self.instrumento, data_calibracao=date(2026, 7, 18),
+                    status="concluida", padroes=padrao.codigo,
+                    origem_certificado=Calibracao.OrigemCertificado.EMITIDO_DS,
+                )
+                pdf = assinar_pdf_a1(
+                    criar_pdf_teste("PDF externo"), criar_certificado_a1_teste(),
+                    "senha-teste", motivo="Teste",
+                ).pdf_assinado
+                ficha.certificado_arquivo.save("externo.pdf", ContentFile(pdf), save=True)
+                assinatura_pdf = PdfFileReader(BytesIO(pdf)).embedded_signatures[-1]
+                impressao = hashlib.sha256(assinatura_pdf.signer_cert.dump()).hexdigest()
+                with override_settings(AXION_SIGNATARIOS_PDF_SHA256="a" * 64):
+                    with self.assertRaisesMessage(ValidationError, "não está autorizado"):
+                        registrar_pdf_assinado_da_calibracao(ficha, usuario=self.usuario)
+                with override_settings(AXION_SIGNATARIOS_PDF_SHA256=impressao):
+                    assinatura = registrar_pdf_assinado_da_calibracao(ficha, usuario=self.usuario)
+                    repetida = registrar_pdf_assinado_da_calibracao(ficha, usuario=self.usuario)
+                    self.assertEqual(assinatura.pk, repetida.pk)
+                    certificado, criado = publicar_calibracao_existente(ficha, usuario=self.usuario)
+                self.assertTrue(criado)
+                self.assertEqual(certificado.documento.sha256, hashlib.sha256(pdf).hexdigest())
+                download = self.client.get(
+                    reverse("certificados:download", args=[certificado.uuid_publico]),
+                    HTTP_HOST="127.0.0.1:8000",
+                )
+                self.assertEqual(download.status_code, 200)
+                self.assertEqual(b"".join(download.streaming_content), pdf)
+
     def test_publicacao_exige_assinatura_digital_do_pdf_atual(self):
         with tempfile.TemporaryDirectory() as media_root, tempfile.TemporaryDirectory() as documentos_root:
             with override_settings(

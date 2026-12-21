@@ -291,3 +291,6 @@ LOGOUT_REDIRECT_URL = "/admin/login/"
 ADMIN_SITE_HEADER = "DS Científica"
 ADMIN_SITE_TITLE = "Sistema DS Científica"
 ADMIN_INDEX_TITLE = "Gestão de Calibração"
+
+# Impressões SHA-256 dos certificados públicos de signatários externos autorizados.
+AXION_SIGNATARIOS_PDF_SHA256 = os.getenv("AXION_SIGNATARIOS_PDF_SHA256", "")
