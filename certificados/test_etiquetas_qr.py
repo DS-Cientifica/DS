@@ -132,6 +132,42 @@ class EtiquetaCalibracaoQRTests(TestCase):
             numero_anterior=antigo, numero_novo=self.etiqueta.codigo
         ).exists())
 
+    def test_formulario_troca_reserva_e_anexa_pdf_na_mesma_ficha(self):
+        from tempfile import TemporaryDirectory
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from calibracao.admin import CalibracaoAdminForm
+
+        ficha = Calibracao.objects.create(
+            instrumento=self.instrumento,
+            data_calibracao=date(2026, 11, 5),
+        )
+        arquivo = SimpleUploadedFile("certificado.pdf", b"%PDF-1.4", "application/pdf")
+        formulario = CalibracaoAdminForm(
+            instance=ficha,
+            data={
+                "instrumento": str(self.instrumento.pk),
+                "data_calibracao": "05/11/2026",
+                "status": "aberta",
+                "resultado": "aprovado",
+                "local_calibracao": "laboratorio",
+                "origem_certificado": Calibracao.OrigemCertificado.EMITIDO_DS,
+                "modo_etiqueta_qr": "manual",
+                "etiqueta_qr_selecionada": str(self.etiqueta.pk),
+            },
+            files={"certificado_arquivo": arquivo},
+        )
+        self.assertTrue(formulario.is_valid(), formulario.errors)
+        with TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            formulario.save()
+            ficha.refresh_from_db()
+            self.etiqueta.refresh_from_db()
+            self.assertEqual(Calibracao.objects.count(), 1)
+            self.assertEqual(ficha.certificado_numero, self.etiqueta.codigo)
+            self.assertEqual(self.etiqueta.calibracao_object_id, str(ficha.pk))
+            self.assertTrue(ficha.certificado_arquivo.storage.exists(ficha.certificado_arquivo.name))
+
     def test_calibracao_reserva_exatamente_a_etiqueta_escolhida(self):
         outra_etiqueta = EtiquetaCalibracaoQR.objects.create(
             codigo="Z9Y8X7",

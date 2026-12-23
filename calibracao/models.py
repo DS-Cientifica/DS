@@ -1136,7 +1136,6 @@ class Calibracao(models.Model):
                 or self.origem_certificado != self.OrigemCertificado.EMITIDO_DS
                 or self.status != "aberta"
                 or self.instrumento_id != anterior.instrumento_id
-                or self.certificado_arquivo
                 or not anterior.pode_escolher_etiqueta_fisica()
             ):
                 raise ValidationError("A ficha não permite substituir o número pela etiqueta física.")

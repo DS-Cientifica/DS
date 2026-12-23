@@ -325,7 +325,6 @@ class CalibracaoAdminForm(ThreeDecimalAdminForm):
         if (etiqueta and numero_atual and numero_atual != etiqueta.codigo.strip().upper()
                 and (not self.instance.pode_escolher_etiqueta_fisica()
                      or cleaned_data.get("status") != "aberta"
-                     or cleaned_data.get("certificado_arquivo")
                      or getattr(cleaned_data.get("instrumento"), "pk", None) != self.instance.instrumento_id)):
             self.add_error(
                 "etiqueta_qr_selecionada",
